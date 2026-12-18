@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# When invoked via `apt` / `apt-get` (which sets DPKG_FRONTEND_LOCKED=true),
+# APT resolves and installs all Depends (including gir1.2-vte-3.91) automatically.
+# When invoked directly via raw `dpkg -i`, abort BEFORE unpacking if any
+# dependency is missing so the system is never left in a half-installed state.
+if [[ "${1:-}" == "install" || "${1:-}" == "upgrade" ]] && [[ "${DPKG_FRONTEND_LOCKED:-}" != "true" ]]; then
+    REQUIRED_PKGS=(
+        gnome-shell
+        python3
+        python3-gi
+        gir1.2-gtk-4.0
+        gir1.2-adw-1
+        gir1.2-vte-3.91
+        libglib2.0-bin
+        dconf-cli
+        desktop-file-utils
+    )
+    MISSING=()
+    for pkg in "${REQUIRED_PKGS[@]}"; do
+        status="$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null || true)"
+        if [[ "$status" != "install ok installed" ]]; then
+            MISSING+=("$pkg")
+        fi
+    done
+
+    if [[ "${#MISSING[@]}" -gt 0 ]]; then
+        echo "ERROR: j-os-desktop cannot unpack via raw 'dpkg -i' because required dependencies are missing:" >&2
+        echo "  Missing: ${MISSING[*]}" >&2
+        echo "" >&2
+        echo "dpkg holds the package lock and cannot auto-download dependencies." >&2
+        echo "Install cleanly with:" >&2
+        echo "  sudo apt update && sudo apt install ./J_OS-prot02-all.deb" >&2
+        exit 1
+    fi
+fi

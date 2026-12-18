@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ARG1="${1:-}"
+ARG2="${2:-}"
+ARG3="${3:-}"
+
+URL=""
+CRX_ID=""
+WS_NUM=""
+
+if [[ "$ARG1" =~ ^[0-9]+$ ]]; then
+    WS_NUM="$ARG1"
+    URL="$ARG2"
+    CRX_ID="$ARG3"
+else
+    CRX_ID="$ARG1"
+    URL="$ARG2"
+fi
+
+if [[ -z "$URL" && -z "$CRX_ID" ]]; then
+    echo "Usage: j-os-webapp <workspace_num> <url> [crx_id]" >&2
+    exit 1
+fi
+
+# Prefer existing Chrome Beta PWA if that profile has the extension/PWA installed
+if [[ -n "$CRX_ID" && -x /opt/google/chrome-beta/google-chrome-beta ]]; then
+    if [[ -d "$HOME/.config/google-chrome-beta/Default/Web Applications/Manifest Resources/$CRX_ID" \
+       || -d "$HOME/.config/google-chrome-beta/Default/Extensions/$CRX_ID" \
+       || -d "$HOME/.config/google-chrome-beta/Default/Web Applications/_crx_$CRX_ID" ]]; then
+        exec /opt/google/chrome-beta/google-chrome-beta --profile-directory=Default "--app-id=$CRX_ID"
+    fi
+fi
+
+if [[ -n "$CRX_ID" ]]; then
+    WM_CLASS="chrome-${CRX_ID}-Default"
+elif [[ -n "$WS_NUM" ]]; then
+    WM_CLASS="jos-webapp-ws${WS_NUM}"
+else
+    WM_CLASS="jos-webapp"
+fi
+
+# Launch URL in app mode inside the signed-in Chrome Beta profile (or Chromium fallback)
+for bin in /opt/google/chrome-beta/google-chrome-beta google-chrome-beta /opt/google/chrome/google-chrome google-chrome chromium chromium-browser brave-browser microsoft-edge; do
+    if [[ -x "$bin" ]] || command -v "$bin" >/dev/null 2>&1; then
+        exec "$bin" --profile-directory=Default "--app=$URL" "--class=$WM_CLASS"
+    fi
+done
+
+# Last resort: default browser
+exec xdg-open "$URL"

@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.jonathan-desktop" path="/org/gnome/shell/extensions/jonathan-desktop/">
+    <key name="master-enabled" type="b"><default>true</default><summary>Master switch</summary></key>
+    <key name="scratch-enabled" type="b"><default>true</default><summary>Scratch widget</summary></key>
+    <key name="clipboard-enabled" type="b"><default>true</default><summary>Clipboard widget</summary></key>
+    <key name="media-enabled" type="b"><default>true</default><summary>Media widget</summary></key>
+    <key name="node-enabled" type="b"><default>true</default><summary>Node widget</summary></key>
+    <key name="vitals-enabled" type="b"><default>true</default><summary>Vitals rail</summary></key>
+    <key name="clipboard-limit" type="i"><range min="1" max="20"/><default>8</default><summary>Clipboard history size</summary></key>
+    <key name="content-height-percent" type="i">
+      <range min="40" max="100"/><default>67</default>
+      <summary>Content height (% of screen)</summary>
+      <description>Cards and attached webapps end at this percentage of the screen height. The rest stays blank.</description>
+    </key>
+    <key name="center-app-id" type="s">
+      <default>''</default>
+      <summary>Workspace 1 attached webapp desktop id</summary>
+      <description>Desktop file id (without .desktop) of the webapp pinned on Workspace 1. Set dynamically by the onboarding wizard; empty disables it.</description>
+    </key>
+    <key name="center-app-url" type="s">
+      <default>''</default>
+      <summary>Workspace 1 attached webapp URL</summary>
+      <description>User-chosen URL for the Workspace 1 attached desktop webapp.</description>
+    </key>
+    <key name="center-app-match" type="s">
+      <default>''</default>
+      <summary>Workspace 1 dynamic window match tokens</summary>
+      <description>Comma-separated lowercase match tokens (Wayland app_id, host, CRX id) computed dynamically from the user's URL.</description>
+    </key>
+    <key name="workspace2-app-id" type="s">
+      <default>''</default>
+      <summary>Workspace 2 attached webapp desktop id</summary>
+      <description>Desktop file id (without .desktop) of the webapp pinned on Workspace 2. Set dynamically by the onboarding wizard; empty disables it.</description>
+    </key>
+    <key name="workspace2-app-url" type="s">
+      <default>''</default>
+      <summary>Workspace 2 attached webapp URL</summary>
+      <description>User-chosen URL for the Workspace 2 attached desktop webapp.</description>
+    </key>
+    <key name="workspace2-app-match" type="s">
+      <default>''</default>
+      <summary>Workspace 2 dynamic window match tokens</summary>
+      <description>Comma-separated lowercase match tokens (Wayland app_id, host, CRX id) computed dynamically from the user's URL.</description>
+    </key>
+    <key name="hide-attached-dock-icons" type="b">
+      <default>true</default>
+      <summary>Hide attached webapp icons from dock</summary>
+      <description>Keep Workspace 1 and Workspace 2 attached webapps hidden from the Ubuntu Dock.</description>
+    </key>
+    <key name="node-max-priority" type="i">
+      <range min="0" max="7"/><default>4</default>
+      <summary>Node log level</summary>
+      <description>Show journal entries at this syslog priority or more severe (3 = errors, 4 = warnings, 6 = info).</description>
+    </key>
+    <key name="lockscreen-widgets-enabled" type="b">
+      <default>true</default>
+      <summary>Lock screen widgets</summary>
+      <description>Show black PIN-locked widget cards on the lock screen.</description>
+    </key>
+    <key name="lockscreen-pin-hash" type="s">
+      <default>''</default>
+      <summary>Lock screen widget PIN hash</summary>
+      <description>Salted SHA-256 hash of the PIN required to unlock individual widgets on the lock screen.</description>
+    </key>
+    <key name="theme-vitals-bg" type="s">
+      <default>'rgba(3, 10, 16, 0.96)'</default>
+      <summary>Vitals bar color</summary>
+    </key>
+    <key name="theme-widget-bg" type="s">
+      <default>'rgba(5, 15, 23, 0.90)'</default>
+      <summary>Widgets background color</summary>
+    </key>
+    <key name="theme-webapp-color" type="s">
+      <default>'#55e6ff'</default>
+      <summary>Attached webapps border and accent color</summary>
+    </key>
+    <key name="theme-text-color" type="s">
+      <default>'#e7fbff'</default>
+      <summary>J_OS text color</summary>
+    </key>
+    <key name="theme-accent-color" type="s">
+      <default>'#55e6ff'</default>
+      <summary>J_OS accent color</summary>
+    </key>
+    <key name="desktop-switcher-enabled" type="b">
+      <default>true</default>
+      <summary>Desktop Selection frame</summary>
+      <description>Show the bottom-left symmetric Desktop Selection switcher (BASE / PULSE / 3 / 4).</description>
+    </key>
+    <key name="active-desktop" type="s">
+      <default>'base'</default>
+      <summary>Active J_OS Desktop</summary>
+      <description>Currently selected J_OS Desktop profile ('base' or 'pulse'), independent of GNOME workspaces.</description>
+    </key>
+    <key name="pulse-configured" type="b">
+      <default>false</default>
+      <summary>PULSE Desktop bootstrapped</summary>
+      <description>Whether the PULSE News Desktop bootstrap GUI has been completed.</description>
+    </key>
+    <key name="pulse-zip" type="s">
+      <default>''</default>
+      <summary>PULSE Desktop ZIP / postal code</summary>
+      <description>User ZIP or postal code used to resolve country, state, and local news feeds.</description>
+    </key>
+    <key name="pulse-city" type="s">
+      <default>''</default>
+      <summary>PULSE Desktop local city</summary>
+      <description>Resolved city or town name for PULSE Workspace 3 local news.</description>
+    </key>
+    <key name="pulse-state" type="s">
+      <default>''</default>
+      <summary>PULSE Desktop state / region</summary>
+      <description>Resolved state or region name for PULSE Workspace 2 state news.</description>
+    </key>
+    <key name="pulse-country" type="s">
+      <default>'United States'</default>
+      <summary>PULSE Desktop country</summary>
+      <description>Resolved country name for PULSE Workspace 1 headlines.</description>
+    </key>
+    <key name="pulse-country-code" type="s">
+      <default>'US'</default>
+      <summary>PULSE Desktop ISO-2 country code</summary>
+      <description>Two-letter country code used when querying national and regional RSS feeds.</description>
+    </key>
+    <key name="pulse-topics" type="s">
+      <default>'[]'</default>
+      <summary>PULSE Desktop Workspace 4 topics (JSON array)</summary>
+      <description>JSON-encoded list of up to five user-selected news topics shown in five tabs on Workspace 4.</description>
+    </key>
+  </schema>
+</schemalist>
