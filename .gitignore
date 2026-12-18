@@ -1,0 +1,15 @@
+# Excluded from public Git repo (local files remain untouched)
+*.db
+*.db-wal
+*.db-shm
+
+# Multi-GB ISOs (>100 MB GitHub limit) are hosted via GitHub Releases
+# Run ./restore-isos.sh to download, reassemble, and SHA-256 verify them.
+*.iso
+
+# Virtual disk image (auto-created at 30 GB by vm/launch-ubuntu-vm.sh)
+*.qcow2
+
+# Python bytecode
+**/__pycache__/
+*.pyc
