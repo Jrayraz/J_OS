@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+UUID="jonathan-desktop@j-os"
+DING="ding@rastersoft.com"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/j-os-desktop"
+MARKER="$STATE_DIR/configured-v2"
+FORCE="${1:-}"
+
+if [[ "$FORCE" != "--force" && -f "$MARKER" ]]; then
+    exit 0
+fi
+
+mkdir -p "$STATE_DIR" "$HOME/.local/share/applications" "$HOME/.local/share/j-os/snapshots"
+
+# Configure 4 fixed workspaces
+gsettings set org.gnome.mutter dynamic-workspaces false 2>/dev/null || true
+gsettings set org.gnome.desktop.wm.preferences num-workspaces 4 2>/dev/null || true
+
+# Configure Ubuntu Dock to fixed right bar matching J_OS Gear corner layout
+if gsettings list-schemas | grep -Fxq org.gnome.shell.extensions.dash-to-dock; then
+    gsettings set org.gnome.shell.extensions.dash-to-dock dock-position 'RIGHT' 2>/dev/null || true
+    gsettings set org.gnome.shell.extensions.dash-to-dock dock-fixed true 2>/dev/null || true
+    gsettings set org.gnome.shell.extensions.dash-to-dock extend-height true 2>/dev/null || true
+    gsettings set org.gnome.shell.extensions.dash-to-dock dash-max-icon-size 40 2>/dev/null || true
+fi
+
+gsettings set org.gnome.shell disable-user-extensions false 2>/dev/null || true
+
+python3 - <<'PY' 2>/dev/null || true
+import ast, subprocess
+
+def get_list(schema, key):
+    raw = subprocess.check_output(['gsettings', 'get', schema, key], text=True).strip()
+    if raw.startswith('@as '):
+        raw = raw[4:].strip()
+    return list(ast.literal_eval(raw))
+
+def set_list(schema, key, items):
+    subprocess.check_call(['gsettings', 'set', schema, key, str(items)])
+
+UUID = 'jonathan-desktop@j-os'
+DING = 'ding@rastersoft.com'
+
+enabled = get_list('org.gnome.shell', 'enabled-extensions')
+changed = False
+if DING in enabled:
+    enabled = [e for e in enabled if e != DING]
+    changed = True
+if UUID not in enabled:
+    enabled.append(UUID)
+    changed = True
+if changed:
+    set_list('org.gnome.shell', 'enabled-extensions', enabled)
+
+disabled = get_list('org.gnome.shell', 'disabled-extensions')
+changed = False
+if UUID in disabled:
+    disabled = [e for e in disabled if e != UUID]
+    changed = True
+if DING not in disabled:
+    disabled.append(DING)
+    changed = True
+if changed:
+    set_list('org.gnome.shell', 'disabled-extensions', disabled)
+PY
+
+ACTIVE_NOW=0
+if command -v gnome-extensions >/dev/null 2>&1; then
+    if gnome-extensions list 2>/dev/null | grep -Fxq "$DING"; then
+        gnome-extensions disable "$DING" 2>/dev/null || true
+    fi
+    if gnome-extensions list 2>/dev/null | grep -Fxq "$UUID"; then
+        gnome-extensions enable "$UUID" 2>/dev/null || true
+        ACTIVE_NOW=1
+    fi
+fi
+
+if [[ "$ACTIVE_NOW" -eq 1 ]]; then
+    date -Iseconds > "$MARKER"
+fi

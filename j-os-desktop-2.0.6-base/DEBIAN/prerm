@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+# Intentionally does not invoke `su -` / PAM during package removal.
+exit 0

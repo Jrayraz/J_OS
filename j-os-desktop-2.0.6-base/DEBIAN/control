@@ -1,0 +1,14 @@
+Package: j-os-desktop
+Version: 2.0.6
+Section: gnome
+Priority: optional
+Architecture: all
+Maintainer: Jonathan <jonathan@j-os.local>
+Depends: gnome-shell (>= 50), python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-vte-3.91, libglib2.0-bin, dconf-cli, desktop-file-utils
+Recommends: gnome-shell-extension-ubuntu-dock, python3-gi-cairo
+Description: J_OS Desktop GNOME Shell 50 Environment
+ Custom Ubuntu GNOME Shell 50 desktop surface featuring NOW PLAYING with seek
+ and volume controls, NODE log + terminal, numbered clipboard, scratch notes,
+ dynamic first-boot browser & Workspace 1/2 pinned webapp onboarding with
+ hidden dock icons, live theme & snapshot management, PIN-locked lock-screen
+ widgets, and system-wide dconf defaults for first-login activation.

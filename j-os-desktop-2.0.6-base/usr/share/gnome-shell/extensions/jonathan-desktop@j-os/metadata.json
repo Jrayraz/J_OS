@@ -1,0 +1,10 @@
+{
+  "uuid": "jonathan-desktop@j-os",
+  "name": "Jonathan Desktop",
+  "description": "J_OS desktop surface: scratch, numbered clipboard, media artwork, node log, and machine vitals.",
+  "shell-version": ["50"],
+  "session-modes": ["user", "unlock-dialog"],
+  "settings-schema": "org.gnome.shell.extensions.jonathan-desktop",
+  "version": 2,
+  "url": "https://local.invalid/j-os"
+}

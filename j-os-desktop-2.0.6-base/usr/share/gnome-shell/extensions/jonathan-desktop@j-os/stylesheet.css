@@ -1,0 +1,448 @@
+/* J_OS Desktop — GNOME Shell St stylesheet */
+
+#JonathanDesktopSurface {
+    color: #e7fbff;
+}
+
+/* ---- Attached webapp frame ---- */
+
+.jos-webapp-frame {
+    border-radius: 14px;
+    background-color: transparent;
+    border: 2px solid rgba(85, 230, 255, 0.72);
+    box-shadow: 0 0 22px rgba(85, 230, 255, 0.22);
+}
+
+/* ---- Cards ---- */
+
+.jos-card {
+    padding: 12px 14px;
+    spacing: 8px;
+    border-radius: 16px;
+    background-color: rgba(5, 15, 23, 0.90);
+    border: 1px solid rgba(85, 230, 255, 0.34);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+}
+
+.jos-card-header {
+    spacing: 8px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid rgba(85, 230, 255, 0.16);
+}
+
+.jos-title {
+    color: #55e6ff;
+    font-weight: 800;
+    font-size: 13px;
+    letter-spacing: 1.1px;
+}
+
+.jos-muted {
+    color: rgba(225, 246, 250, 0.58);
+    font-size: 12px;
+}
+
+/* ---- Buttons & chips ---- */
+
+.jos-button {
+    padding: 5px 9px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #e7fbff;
+    background-color: rgba(85, 230, 255, 0.12);
+    border: 1px solid rgba(85, 230, 255, 0.18);
+}
+
+.jos-button:hover,
+.jos-button:focus {
+    background-color: rgba(85, 230, 255, 0.26);
+    border-color: rgba(85, 230, 255, 0.48);
+}
+
+.jos-button:active {
+    background-color: rgba(85, 230, 255, 0.38);
+}
+
+.jos-chip {
+    padding: 2px 6px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.3px;
+    color: rgba(231, 251, 255, 0.80);
+}
+
+.jos-chip-active {
+    color: #061016;
+    background-color: #55e6ff;
+    border-color: #55e6ff;
+}
+
+.jos-chip-active:hover,
+.jos-chip-active:focus {
+    color: #061016;
+    background-color: #84f0ff;
+    border-color: #84f0ff;
+}
+
+.jos-chip-text {
+    color: rgba(225, 246, 250, 0.58);
+    font-family: monospace;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 0 4px;
+}
+
+.jos-icon-button {
+    padding: 6px 10px;
+    border-radius: 9px;
+}
+
+/* ---- Now Playing + Sliders ---- */
+
+.jos-media-body {
+    spacing: 12px;
+}
+
+.jos-album-art-frame {
+    padding: 4px;
+    border-radius: 12px;
+    background-color: rgba(85, 230, 255, 0.08);
+    border: 1px solid rgba(85, 230, 255, 0.22);
+}
+
+.jos-album-art {
+    border-radius: 8px;
+}
+
+.jos-media-info {
+    spacing: 3px;
+}
+
+.jos-media-title {
+    color: #f2fdff;
+    font-size: 15px;
+    font-weight: 800;
+}
+
+.jos-media-artist {
+    color: rgba(231, 251, 255, 0.85);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.jos-media-status {
+    color: rgba(85, 230, 255, 0.78);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.jos-controls {
+    spacing: 7px;
+    padding-top: 5px;
+}
+
+.jos-play {
+    background-color: rgba(85, 230, 255, 0.24);
+    border-color: rgba(85, 230, 255, 0.45);
+}
+
+.jos-slider-row {
+    spacing: 8px;
+    padding: 1px 0;
+}
+
+.jos-slider {
+    height: 16px;
+    -barlevel-height: 4px;
+    -barlevel-background-color: rgba(255, 255, 255, 0.16);
+    -barlevel-active-background-color: #55e6ff;
+    -slider-handle-radius: 6px;
+    color: #f2fdff;
+}
+
+.jos-time-label {
+    font-family: monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(231, 251, 255, 0.72);
+    min-width: 34px;
+    text-align: center;
+}
+
+.jos-vol-btn {
+    padding: 3px 6px;
+    border-radius: 7px;
+}
+
+/* ---- Node log ---- */
+
+.jos-mode-switch {
+    spacing: 5px;
+}
+
+.jos-log-list {
+    spacing: 3px;
+}
+
+.jos-log-line {
+    font-family: monospace;
+    font-size: 12px;
+}
+
+.jos-log-err {
+    color: #ff808e;
+}
+
+.jos-log-warn {
+    color: #ffd37a;
+}
+
+.jos-log-info {
+    color: #a7f6bf;
+}
+
+/* ---- Clipboard ---- */
+
+.jos-clipboard-list {
+    spacing: 4px;
+}
+
+.jos-clipboard-row {
+    padding: 5px 9px;
+    border-radius: 7px;
+    font-family: monospace;
+    font-size: 12px;
+    font-weight: 500;
+    background-color: rgba(85, 230, 255, 0.07);
+    border: 1px solid rgba(85, 230, 255, 0.10);
+}
+
+.jos-clipboard-row:hover,
+.jos-clipboard-row:focus {
+    background-color: rgba(85, 230, 255, 0.22);
+    border-color: rgba(85, 230, 255, 0.42);
+}
+
+/* ---- Scratch ---- */
+
+.jos-scratch-body {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background-color: rgba(0, 0, 0, 0.28);
+    border: 1px solid rgba(85, 230, 255, 0.14);
+}
+
+.jos-scratch-body:hover,
+.jos-scratch-body:focus {
+    background-color: rgba(85, 230, 255, 0.08);
+    border-color: rgba(85, 230, 255, 0.36);
+}
+
+.jos-scratch-preview {
+    color: #e7fbff;
+    font-family: monospace;
+    font-size: 12px;
+    text-align: left;
+}
+
+/* ---- Vitals bar & corner Gear button ---- */
+
+.jos-vitals {
+    padding: 0;
+    spacing: 0;
+    background-color: rgba(3, 10, 16, 0.96);
+    border-top: 1px solid rgba(85, 230, 255, 0.42);
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.jos-vital-section {
+    padding: 6px 14px;
+    spacing: 2px;
+    border-right: 1px solid rgba(104, 239, 255, 0.22);
+}
+
+.jos-vital-section:last-child {
+    border-right: none;
+}
+
+.jos-vital-name {
+    color: rgba(104, 239, 255, 0.68);
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.9px;
+}
+
+.jos-vital-row {
+    spacing: 10px;
+}
+
+.jos-vital-value {
+    color: #e7fbff;
+    font-family: monospace;
+    font-size: 13px;
+    font-weight: 800;
+}
+
+.jos-vital-hot {
+    color: #ff7b89;
+}
+
+.jos-spark {
+    border-radius: 3px;
+}
+
+.jos-gear-button {
+    background-color: rgba(3, 10, 16, 0.96);
+    border-top: 1px solid rgba(85, 230, 255, 0.42);
+    border-left: 1px solid rgba(85, 230, 255, 0.32);
+    color: #55e6ff;
+}
+
+.jos-gear-button:hover,
+.jos-gear-button:focus {
+    background-color: rgba(85, 230, 255, 0.20);
+}
+
+.jos-gear-icon {
+    color: #55e6ff;
+}
+
+.jos-menu-header {
+    color: #55e6ff;
+    font-weight: 800;
+    font-size: 11px;
+    letter-spacing: 1px;
+}
+
+/* ---- Modals ---- */
+
+.jos-modal-box {
+    spacing: 12px;
+    min-width: 340px;
+}
+
+.jos-modal-title {
+    color: #55e6ff;
+    font-size: 16px;
+    font-weight: 800;
+}
+
+.jos-modal-entry {
+    padding: 8px 10px;
+    border-radius: 8px;
+}
+
+/* ---- Lock screen PIN widgets ---- */
+
+.jos-lock-card {
+    padding: 12px 14px;
+    spacing: 8px;
+    border-radius: 16px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+}
+
+.jos-lock-card-black {
+    background-color: #000000;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: #e7fbff;
+}
+
+.jos-lock-card-unlocked {
+    padding: 8px;
+    spacing: 6px;
+    background-color: rgba(5, 15, 23, 0.95);
+    border: 1px solid rgba(85, 230, 255, 0.45);
+}
+
+.jos-lock-card-unlocked .jos-card {
+    padding: 2px 4px;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background-color: transparent;
+}
+
+.jos-lock-header {
+    spacing: 6px;
+}
+
+.jos-lock-title {
+    color: rgba(255, 255, 255, 0.72);
+    font-weight: 800;
+    font-size: 12px;
+    letter-spacing: 1.1px;
+}
+
+.jos-lock-center {
+    spacing: 10px;
+}
+
+.jos-lock-btn {
+    padding: 18px;
+    border-radius: 99px;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+}
+
+.jos-lock-btn:hover,
+.jos-lock-btn:focus {
+    background-color: rgba(85, 230, 255, 0.24);
+    border-color: #55e6ff;
+}
+
+.jos-lock-icon {
+    color: #ffffff;
+}
+
+.jos-lock-hint {
+    color: rgba(255, 255, 255, 0.46);
+    font-size: 11px;
+}
+
+.jos-lock-error {
+    color: #ff7b89;
+    font-weight: 700;
+    font-size: 12px;
+    text-align: center;
+}
+
+.jos-pin-display {
+    font-family: monospace;
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 3px;
+    color: #55e6ff;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background-color: rgba(255, 255, 255, 0.07);
+}
+
+.jos-pin-pad {
+    spacing: 6px;
+}
+
+.jos-pin-row {
+    spacing: 6px;
+}
+
+.jos-pin-key {
+    min-width: 38px;
+    padding: 6px 8px;
+    font-family: monospace;
+    font-size: 13px;
+    font-weight: 800;
+}
+
+.jos-pin-action {
+    min-width: 72px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 800;
+}
+
+.jos-lock-unlocked-bar {
+    spacing: 6px;
+}
