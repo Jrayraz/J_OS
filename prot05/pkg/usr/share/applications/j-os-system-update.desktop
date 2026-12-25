@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS System Update
+Comment=Refresh APT indexes, upgrade APT packages, repair DPKG, and refresh Snap packages
+Exec=/usr/bin/j-os-system-update --tab overview
+Icon=software-update-available
+Terminal=false
+Categories=System;
+StartupWMClass=org.jos.SystemUpdate
+Actions=CheckUpdates;AptPackages;SnapPackages;
+
+[Desktop Action CheckUpdates]
+Name=Check for Updates Now
+Exec=/usr/bin/j-os-system-update --tab check
+
+[Desktop Action AptPackages]
+Name=View APT Packages
+Exec=/usr/bin/j-os-system-update --tab apt
+
+[Desktop Action SnapPackages]
+Name=View Snap Packages
+Exec=/usr/bin/j-os-system-update --tab snap

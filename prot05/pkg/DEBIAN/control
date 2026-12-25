@@ -1,0 +1,18 @@
+Package: j-os-desktop
+Version: 2.2.11-prot05
+Section: gnome
+Priority: optional
+Architecture: all
+Maintainer: Jonathan <jonathan@j-os.local>
+Depends: gnome-shell (>= 50), python3, python3-gi, python3-psutil, python3-requests, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-vte-3.91, gir1.2-secret-1, libglib2.0-bin, dconf-cli, desktop-file-utils, iproute2, libnotify-bin, pkexec
+Recommends: gnome-shell-extension-ubuntu-dock, python3-gi-cairo, ufw, nftables, openssl, cron, pipewire-bin
+Description: J_OS Desktop GNOME Shell 50 Environment (prot05)
+ Integrated Ubuntu GNOME Shell 50 desktop environment preserving the existing
+ desktop grid geometry while expanding the bottom-center J_OS Control Center
+ internally into two rows of three controls:
+  - Row 1: Memory Manager, Network Manager, System Debugger
+  - Row 2: Systemd Manager (root/user), Cron Manager, System Update (APT/DPKG/Snap)
+ Includes NOW PLAYING, NODE log + terminal, clipboard, scratch notes,
+ background Desktop Selection switcher, digital Clock & Calendar with Secret
+ iCal / Google Calendar sync, BASE WS1-4 (Edge + Suno + Copilot on WS3) and
+ PULSE News Desktop, live themes & snapshots, and PIN-locked lock-screen cards.

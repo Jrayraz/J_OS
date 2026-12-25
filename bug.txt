@@ -1,0 +1,1080 @@
+J_OS Live Bug Observation Report
+=================================
+Observation Window : 2026-12-21 17:12:40 -> 17:15:40 (3 minutes)
+Baseline Session   : Boot / GNOME Shell start at 17:07:18 (PID 2892, Mutter 50.1 Wayland)
+Installed Build    : j-os-desktop 2.0.8 (tmp/J_OS-prot03-all.deb, SHA-256 2208be0c...)
+Active Config      : active-desktop='base', all prot03 + Memory/Isolation toggles enabled
+Raw Capture Log    : /home/jrrosenbum/.gemini/antigravity/brain/01883e24-372f-46d1-8ea5-c840907c2a13/scratch/obs-3min.log
+
+
+BUG #1 [CRITICAL]: Freezing Chrome's main browser process (cgroup.freeze=1) traps dead browser children as frozen orphans forever
+---------------------------------------------------------------------------------------------------------------------------------
+Observed Evidence:
+  - `app-com.google.Chrome.beta-4106.scope` (BASE WS1 Copilot, launched 17:07:38):
+      Main browser PID 4106 exited while the cgroup was frozen (`freeze=1`), leaving 14 frozen
+      orphan child processes (4112 cat, 4120 zygote, 4156 gpu-process [158 MB RSS], 4462/4541
+      renderers) trapped indefinitely at `freeze=1` (`mem=86.4 MB` + `130.1 MB` in wrapper scope).
+  - `app-com.google.Chrome-5250.scope` (BASE WS3 Google Chrome, launched 17:09:52):
+      At 17:12:50 PID 5250 was alive in `freeze=1` (`pids=33`). Between 17:12:50 and 17:13:00,
+      PID 5250 died while frozen, leaving 32 frozen orphan child processes (5257 cat, 5279/5280
+      zygotes, 5317 gpu-process [145 MB RSS], 5745 renderer, etc.) permanently stuck at
+      `freeze=1` (`mem=131.1 MB` + `503.6 MB` in wrapper scope).
+  - Because Linux cgroup v2 `freeze=1` suspends signal delivery to tasks in the cgroup, child
+    processes cannot process SIGTERM/SIGHUP/EOF when the browser exits and remain leaked until
+    logout or manual unfreeze.
+
+Root Cause:
+  - `j-os-resource-ctl freeze-reclaim` freezes the ENTIRE Chromium process tree (`cgroup.freeze=1`),
+    including the main browser process, rather than reclaiming memory without freezing or
+    unfreezing on window `unmanaged` / browser exit.
+
+
+BUG #2 [CRITICAL]: Freezing BASE WS3 Chrome breaks external link opens (`xdg-open`) via SingletonSocket deadlock
+-----------------------------------------------------------------------------------------------------------------
+Observed Evidence:
+  - At 17:12:40 while WS3 Chrome (PID 5250) was frozen (`freeze=1`), an external link launch ran:
+      `PID 6509: /opt/google/chrome/chrome http://192.168.100.1/index.html`
+  - Normally PID 6509 hands the URL over `~/.config/google-chrome/SingletonSocket` to PID 5250
+    and exits immediately. Because PID 5250 was frozen, `SingletonSocket` hung/timed out,
+    PID 5250 died (leaving 32 frozen orphans in `app-com.google.Chrome-5250.scope`), and PID 6509
+    spawned a competing second Chrome instance (`app-com.google.Chrome-6509.scope`, 647.9 MB) at
+    17:12:57 (`[JonathanDesktop] base-ws3-chrome: adopted "" (google-chrome)`).
+  - When PID 6509 was closed at 17:13:19 (`BASE WS3 Chrome closed cleanly (Normal)`), PID 6509
+    briefly sat defunct (`Zs`) and `app-com.google.Chrome-5250.scope` STILL remained stuck frozen.
+
+Root Cause:
+  - Google Chrome (Stable) is the system default handler for `http://` / `https://` links. Any
+    external link click expects Chrome's main browser process to respond on `SingletonSocket`.
+    Freezing Chrome Stable with `cgroup.freeze=1` breaks Chrome's single-instance IPC contract.
+
+
+BUG #3 [HIGH]: Double-cgroup splitting leaks orphan `jos-*.scope` wrapper cgroups holding 630+ MB charged memory
+----------------------------------------------------------------------------------------------------------------
+Observed Evidence:
+  - Even after Chrome moved its browser/GPU/renderer processes into its own self-created systemd
+    scopes (`app-com.google.Chrome-5250.scope`, `app-com.google.Chrome.beta-4106.scope`), the
+    outer `systemd-run --user --scope` wrapper scopes stayed alive holding only `chrome_crashpad_handler`:
+      * `jos-chrome-ws3-307207583.scope`: freeze=0, pids=2 (5268, 5270 crashpad), mem=503.6 MB
+      * `jos-webapp-ws1-4106.scope`:      freeze=0, pids=1 (4115 crashpad),       mem=130.1 MB
+  - These wrapper scopes are never reclaimed or cleaned up because `getWindowCgroupDir(win)`
+    only sees the inner `app-com.google.Chrome*` scope that Chrome moved itself into.
+
+Root Cause:
+  - Chrome 130+ calls systemd `StartTransientUnit` at startup to relocate itself out of any
+    parent wrapper scope into `app-com.google.Chrome*.scope`, stranding `crashpad_handler` and
+    initial page-cache/shmem memory accounting in the outer `jos-*` scope.
+
+
+BUG #4 [MEDIUM]: `pulse-news-server.py` stays resident on BASE desktop + Mutter bad-serial ping on PULSE close
+---------------------------------------------------------------------------------------------------------------
+Observed Evidence:
+  - 17:07:26: `[JonathanDesktop] jos-pulse-ws1: adopted "" (jos-pulse-ws1)`
+  - 17:07:37: `Tried to ping window W1 (J_OS PULSE WS1 — United States Headlines) with a bad serial! Not allowed.`
+  - Throughout the entire 3-minute observation while on BASE desktop (with all PULSE browser
+    windows closed), `/usr/bin/python3 .../pulse-news-server.py` (PID 3440, ~42.6 MB RSS)
+    remained running continuously.
+
+Root Cause:
+  - Closing `jos-pulse-ws1` immediately after switching PULSE -> BASE triggered a Mutter bad-serial
+    ping warning, and `_teardownPulseWebapps` closes PULSE Chrome windows without stopping the
+    local `pulse-news-server.py` daemon when idle on BASE.
+
+
+BUG #5 [MEDIUM]: Wayland initial-geometry workaround warnings when adopting BASE WS3 Chrome
+-------------------------------------------------------------------------------------------
+Observed Evidence:
+  - 17:09:52 & 17:09:54:
+      `Client provided invalid window geometry for xdg_surface#52 (google-chrome - W4 (New Tab - Google Chrome)). Working around.`
+      `Buggy client (google-chrome) committed initial non-empty content without acknowledging configuration, working around.`
+  - 17:12:57:
+      `Client provided invalid window geometry for xdg_surface#52 (google-chrome - W8 (Untitled - Google Chrome)). Working around.`
+
+Root Cause:
+  - `PinnedWindow._adopt()` calls `place()` (`move_resize_frame`) immediately upon `window-created`
+    before Chrome has committed its first Wayland xdg_surface configure/ack cycle.
+
+
+BUG #6 [LOW / PRIOR SESSION NOTE]: Unescaped `&` markup error in `onboard-helper.py`
+------------------------------------------------------------------------------------
+Observed Evidence (from earlier 12:24:04 log in same build):
+  - `Failed to set text 'Opened site in Chrome Beta — sign in, then click Create & Attach' from markup due to error parsing markup`
+
+Root Cause:
+  - Literal `&` in GTK markup string (`Create & Attach`) should be escaped as `Create &amp; Attach`.
+
+
+POSITIVE OBSERVATIONS (What Worked Well During the 3-Min Window)
+----------------------------------------------------------------
+  - Zero GNOME Shell JS exceptions or `chromeDockFocus.js` disposed-actor warnings during the
+    entire 3-minute window.
+  - Window adoption matched cleanly every time:
+      * `ws1-webapp` adopted `jos-webapp-ws1` (no longer stealing unrelated PWAs)
+      * `ws2-webapp` adopted `jos-webapp-ws2`
+      * `base-ws3-chrome` adopted `google-chrome`
+  - Memory drop was huge: RAM stayed at ~3.1 GiB / 7.2 GiB used (~4.1 GiB available) compared
+    to 5.1 GiB used prior to PULSE teardown & memory.reclaim.
+
+
+RECOMMENDED FIX SUMMARY (Do Not Apply Until Approved)
+-----------------------------------------------------
+  1. Stop using `cgroup.freeze=1` on Chrome / Chrome Beta main browser scopes; instead run
+     `memory.reclaim` WITHOUT freezing (Linux cgroup v2 reclaims cold pages safely on live
+     processes!), OR freeze ONLY `--type=renderer` child PIDs via cgroup/SIGSTOP while keeping
+     the main browser process unfrozen so `SingletonSocket`, `xdg-open`, Wayland pings, and clean
+     shutdown NEVER deadlock or leave frozen orphan trees.
+  2. Drop the redundant `systemd-run --user --scope` wrapper around Chrome/Chrome Beta since
+     Chrome already creates its own clean `app-com.google.Chrome*.scope` (eliminates Bug #3's
+     630 MB stranded crashpad wrapper scopes).
+  3. Always unfreeze (and clean up) any tracked cgroup on `window unmanaged` as a safety net.
+  4. Delay initial `PinnedWindow.place()` until after `first-frame` / `shown` on Wayland to
+     eliminate Chrome invalid-geometry warnings.
+  5. Optionally stop `pulse-news-server.py` when leaving PULSE (re-started on demand in <0.3s)
+     and escape `&amp;` in `onboard-helper.py`.
+
+
+=====================================================================
+DEEP COGNITIVE LOGIC AUDIT (Direct Source Inspection — 2026-12-21)
+=====================================================================
+Inspecting all source logic files in /home/jrrosenbum/J_OS/tmp/pkg/ directly,
+tracing state transitions, races, edge cases, and subtle bugs by reading the code.
+
+
+---------------------------------------------------------------------
+GROUP 1 AUDIT: Core Layout, Display, Pinning, Policy, Snapshots
+Files: lib/layout.js, lib/displayConfig.js, lib/pinnedWindow.js,
+       lib/workspacePolicy.js, lib/snapshots.js, lib/theme.js
+---------------------------------------------------------------------
+
+[LOGIC BUG G1-1 | HIGH] lib/layout.js:86-90 — DesktopSwitcher pushed onto VitalsBar / off-screen at high contentPercent
+  Trace:
+    `switcherY = Math.max(bottomY + cardH + Math.min(GAP, 12), work.y + work.height - GAP - switcherH)`.
+    Prefs allows `content-height-percent` up to 100%. At >= ~86%, `bottomY + cardH + 12` exceeds
+    `work.y + work.height - switcherH`, so `Math.max` pushes the always-on-top switcher below the
+    workarea directly over the bottom VitalsBar or off-screen.
+  Fix:
+    Clamp `contentH` so bottom cards always leave room for `switcherH + GAP`, or clamp `switcherY`
+    to `<= work.y + work.height - switcherH - 4` while shrinking `cardH` accordingly.
+
+[LOGIC BUG G1-2 | MEDIUM] lib/layout.js:39-54 — dockReserve() ignores TOP/BOTTOM autohide docks and trusts collapsed width
+  Trace:
+    When `dock-fixed` is false, `dockReserve()` returns `{left: 0, right: 0}` for TOP/BOTTOM docks,
+    and for LEFT/RIGHT docks reads live `actor.width` which can be mid-animation or partially hidden.
+  Fix:
+    Support `top`/`bottom` reserves or use `dash-max-icon-size + padding` consistently when not fixed.
+
+[LOGIC BUG G1-3 | HIGH] lib/displayConfig.js:220-268 — Multi-monitor layout corruption & rotated display width bug
+  Trace:
+    `ensureOptimalDisplay()` resets `nextX = 0` and lays out all logical monitors horizontally
+    (`nextX += modeWidth`) while preserving raw `y` — destroying stacked/vertical or left-of-primary
+    multi-monitor setups. Also `modeWidth = Math.round(pick.mode.width / targetScale)` ignores
+    `transform` (90°/270° rotated displays have logical width `height / scale`), causing Mutter
+    `ApplyMonitorsConfig` verification failure or overlapping logical rects.
+  Fix:
+    Preserve relative monitor coordinates (or only adjust when single-monitor / non-overlapping) and
+    swap `width`/`height` when `transform % 2 === 1`.
+
+[LOGIC BUG G1-4 | MEDIUM] lib/displayConfig.js:145-154 — Overrides user's explicit GNOME display scale on every login
+  Trace:
+    On a 1920x1080 display, if the user intentionally selects 1.5x scaling (1280x720 logical) in
+    Ubuntu Settings, `curLw >= 1440 && curLh >= 810` fails and line 153 forces scale back to 1.0x
+    every time `enable()` runs.
+  Fix:
+    Only auto-optimize when on a virtual display or when logical resolution is genuinely unusable
+    (e.g. `< 1024x600`), or gate display optimization behind a GSettings toggle / one-time marker.
+
+[LOGIC BUG G1-5 | HIGH] lib/pinnedWindow.js:124-142 — 45s RELAUNCH_COOLDOWN_US blocks legitimate user reopen
+  Trace:
+    `_adopt(win)` clears `_launchGuardId`, but NEVER clears `_lastLaunchAt`. If a user opens
+    terminal/scratch/webapp, closes it within 45 seconds, and immediately tries to reopen it,
+    `launch()` silently does nothing until 45 seconds elapse.
+  Fix:
+    Reset `this._lastLaunchAt = 0` inside `_adopt(win)` (keep cooldown only when a prior launch
+    failed to produce an adoptable window).
+
+[LOGIC BUG G1-6 | MEDIUM] lib/pinnedWindow.js:297-299 & 326 — Premature place() before Wayland first-frame + stale pending timers
+  Trace:
+    1) `_adopt(win)` invokes `this.place()` immediately on `window-created` before Wayland
+       clients commit/ack initial geometry, triggering Mutter invalid-geometry workarounds.
+    2) `_onWindowCreated()` registers `_idle(check)`, `_delay(250, check)`, `_delay(900, check)`
+       in the shared `this._sources` set; `_dropPending(win)` does not cancel those per-window
+       timers, so stale checks continue firing on destroyed `Meta.Window` objects.
+  Fix:
+    Track pending timers inside each `this._pendingWindows` entry and cancel them in `_dropPending`.
+    Defer initial `place()` on newly created Wayland windows until `first-frame` / `shown` (with a
+    short fallback timer).
+
+[LOGIC BUG G1-7 | HIGH] lib/workspacePolicy.js:75-89 vs prefs.js:220-223 — Configured WS3/WS4 indices can collide with WS1/WS2 or each other
+  Trace:
+    Prefs allows `chrome-workspace-index` and `ubuntu-classic-workspace-index` to be set to 0, 1,
+    or identical indices. `resolveWorkspaceMode()` hard-returns `'base-home'` for 0 and 1, yet
+    `ChromeWorkspaceManager` and `ClassicWorkspaceController` blindly pin Chrome / DING to the raw
+    configured index — colliding directly with BASE WS1 Copilot, WS2 Suno, or each other.
+  Fix:
+    Enforce range `2..3` in schema/prefs (or guard `chromeWorkspaceIndex !== ubuntuClassicWorkspaceIndex`
+    and `>= 2` inside `readWorkspacePolicy()`).
+
+[LOGIC BUG G1-8 | HIGH] lib/snapshots.js:116,124-136,167,177 — Path traversal bypass on `.json` suffix & unbatched 40-key GSettings storm
+  Trace:
+    1) `loadSnapshot`, `backupSnapshot`, and `deleteSnapshot` bypass `sanitizeName()` whenever
+       `nameOrFile.endsWith('.json')`, allowing `../../...json` path traversal outside `snapshotsDir()`.
+    2) `loadSnapshot()` and `resetDesktop()` mutate ~40 GSettings keys individually without
+       `settings.delay()` / `settings.apply()`, firing up to 40 cascading `_onSettingChanged()`
+       rebuilds/relayouts/subprocess launches mid-restore.
+  Fix:
+    Always apply `sanitizeName()` to the basename (stripping `.json` first), and wrap batch
+    writes in `settings.delay()` ... `settings.apply()`.
+
+
+---------------------------------------------------------------------
+GROUP 2 AUDIT: BASE/PULSE Switching, Chrome WS3, Dock Focus, DING WS4
+Files: extension.js, lib/chromeWorkspace.js, lib/chromeDockFocus.js,
+       lib/classicWorkspace.js
+---------------------------------------------------------------------
+
+[LOGIC BUG G2-1 | HIGH] extension.js:267-290 — _teardown() ordering leaks window signals and skips PULSE close
+  Trace:
+    `_teardown()` destroys `this._resourceLifecycle` (line 267) and calls `_clearTrackedWindows()`
+    (line 269) BEFORE calling `_teardownBaseWebapps(true)` (line 289) and `_teardownPulseWebapps()`
+    (line 290). `_teardownBaseWebapps()` calls `_rememberWindow()` AFTER `_clearTrackedWindows()`,
+    attaching fresh `unmanaged` signal handlers to `Meta.Window` objects that are never disconnected
+    when `disable()` finishes. Also `_teardownPulseWebapps()` sees `this._resourceLifecycle === null`
+    and falls back to minimizing instead of closing silent PULSE windows.
+  Fix:
+    Tear down BASE/PULSE webapps BEFORE calling `_clearTrackedWindows()` and destroying
+    `this._resourceLifecycle` (and skip `_rememberWindow` when tearing down for disable).
+
+[LOGIC BUG G2-2 | HIGH] extension.js:132-139 & 1164-1177 — Stale ensureOptimalDisplay() async callback race
+  Trace:
+    1) Toggling `master-enabled` from `true` -> `false` STILL invokes `ensureOptimalDisplay(...)`
+       at line 1167 before `_build()` exits early.
+    2) Because `this._settings` remains non-null when `master-enabled` is false, the async D-Bus
+       callback still sets `this._displayReady = true` and calls `_scheduleActiveDesktopAutoLaunch()`.
+    3) Rapid disable/enable leaves an older `ensureOptimalDisplay` callback uncancelled.
+  Fix:
+    Only call `ensureOptimalDisplay()` when `master-enabled` is true, and guard the callback with
+    a generation counter + `this._surface` / `master-enabled` check.
+
+[LOGIC BUG G2-3 | HIGH] extension.js:1004-1011 — Asymmetric WS1 vs WS2 workspace-entry launch
+  Trace:
+    In `_onActiveWorkspaceChanged()`, entering BASE WS2 (`idx === 1`) calls `launch()` if no window
+    exists, whereas entering BASE WS1 (`idx === 0`, line 1005) ONLY calls `adoptExisting()` and
+    never calls `launch()`. If the user logs in on WS2/WS3/WS4 (or switches from PULSE on WS2) and
+    then switches to WS1, Copilot never launches automatically — leaving an empty center frame.
+  Fix:
+    Mirror WS2 logic for WS1: `if (!this._centerWs1.window && !this._centerWs1.adoptExisting()) this._centerWs1.launch();`.
+
+[LOGIC BUG G2-4 | HIGH] extension.js:591-600 & 894-919 — Media-protected PULSE window orphaned from 15s sweep
+  Trace:
+    When switching PULSE -> BASE while a PULSE window is actively playing media, `_teardownPulseWebapps()`
+    immediately sets `this._pulsePins[i] = null` (line 902) and minimizes `win` inside the async
+    media callback (line 913). Because `getSlots()` (line 591) only reads `this._pulsePins`, the
+    background 15s `_sweepMediaProtected()` loop NEVER sees that minimized PULSE window again — so
+    even after audio/video stops, that PULSE browser stays open forever on BASE.
+  Fix:
+    Track media-protected lingering PULSE windows in a separate map (cleared on `unmanaged` or
+    PULSE return) and include them in `getSlots()` with `onSilentClose` so the 15s sweep closes
+    them automatically once media stops.
+
+[LOGIC BUG G2-5 | HIGH] extension.js:906-914 — PULSE -> BASE -> PULSE rapid-switch race kills active PULSE window
+  Trace:
+    On PULSE -> BASE switch, `checkWindowMediaAndAct()` spawns an async `j-os-resource-ctl check-media`
+    subprocess whose `onSilent` callback calls `win.delete(...)` unconditionally (line 912). If the
+    user switches back to PULSE before `check-media` exits (~50–200ms), `_pulsePins[i]` re-adopts
+    `win`, and then the stale callback fires and closes the newly active PULSE window!
+  Fix:
+    Check `if (this._activeDesktop !== 'base') return;` inside the `onSilent` and `onMediaActive`
+    callbacks before calling `win.delete()` or `win.minimize()`.
+
+[LOGIC BUG G2-6 | HIGH] extension.js:584 & 1182-1199 — Toggling chrome-workspace-enabled OFF does not stop reclaiming Chrome
+  Trace:
+    1) `_onSettingChanged` for `PROT03_KEYS` never calls `this._resourceLifecycle?.sync(false)`.
+    2) `_lastKnownWindows['base-ws3-chrome']` is not cleared when `chrome-workspace-enabled` becomes
+       `false`, and line 584 checks `if (this._policy?.chromeWorkspaceEnabled || this._lastKnownWindows['base-ws3-chrome'])`
+       — so `ResourceLifecycleManager` keeps reclaiming Chrome even after the feature is disabled.
+  Fix:
+    Clear `_lastKnownWindows['base-ws3-chrome']` when `chromeWorkspaceEnabled` is false and call
+    `this._resourceLifecycle?.sync(false)` inside the `PROT03_KEYS` handler.
+
+[LOGIC BUG G2-7 | HIGH] lib/chromeWorkspace.js:250-292 — 800ms exit_type check misclassifies slow Chrome closes as crashes
+  Trace:
+    Chrome marks `Default/Preferences` `"exit_type":"Crashed"` at startup and only rewrites
+    `"exit_type":"Normal"` when its browser process finishes flushing DBs on clean shutdown.
+    Under load/swap, clean Chrome shutdown regularly takes 1.5–4s. Checking `Preferences` after
+    only 800ms reads stale `"Crashed"` and force-relaunches Chrome with `--restore-last-session`
+    right after the user intentionally closed it.
+  Fix:
+    Wait until no `google-chrome` process holds `SingletonLock` (or poll up to ~4s before reading
+    `Preferences` `exit_type`).
+
+[LOGIC BUG G2-8 | MEDIUM] lib/chromeWorkspace.js:32-69 — isActualGoogleChromeWindow() can adopt undocked DevTools / PiP / Task Manager
+  Trace:
+    Lines 60-62 accept ANY `Meta.WindowType.NORMAL` window whose `WindowTracker` app is
+    `google-chrome.desktop`. Undocked Chrome DevTools, Picture-in-Picture, or Task Manager windows
+    can have `NORMAL` type and `google-chrome.desktop` app ID; if the main Chrome window closes
+    first, `_pin.adoptExisting()` adopts DevTools/PiP and resizes it to the full monitor workarea.
+  Fix:
+    Exclude titles matching `/^devtools\b|^picture-in-picture$|^task manager - google chrome$/i`
+    and non-primary transient/small popup roles (`win.is_skip_taskbar?.()` / `get_transient_for()`).
+
+[LOGIC BUG G2-9 | HIGH] lib/classicWorkspace.js:78-95, 182-205, 256-278 — DING teardown leaks modified state & ignores _managedDing
+  Trace:
+    1) `_applyToWindow()` sets `win.customJS_ding._showInAllDesktops = false`, but `_detachDing()`
+       never restores `_showInAllDesktops = true`, leaving DING stuck on WS4 even after J_OS disables.
+    2) `_unwatchAllActors()` calls `actor.show()` on `destroy(false)` (extension disable), causing
+       DING icons to flash onto whatever workspace is currently active.
+    3) `destroy(disableDing)` disables `ding@rastersoft.com` unconditionally even when `_managedDing`
+       is false (i.e. even if the user enabled DING themselves outside J_OS).
+    4) In `x11Manager._refreshWindows` wrapper (line 127), coalescing drops `checkWorkspace = true`
+       if a `false` refresh was already queued.
+  Fix:
+    Restore `_showInAllDesktops = true` in `_detachDing()`, only disable DING if `disableDing && this._managedDing`,
+    do not force `actor.show()` on inactive workspaces during teardown, and OR `checkWorkspace` when coalescing.
+
+[LOGIC BUG G2-10 | MEDIUM] extension.js:119-123 & 1111-1160 — Shutdown relayout hits disposed St.Button / UiActor
+  Trace:
+    During logout/shutdown, `workareas-changed` / `monitors-changed` can fire `_queueRelayout()`
+    before `global.display` emits `closing`, calling `this._gear.relayout()` on a disposed `St.Button`
+    and `computeLayout()` on a disposed `Main.layoutManager.uiGroup`.
+  Fix:
+    Guard `gearMenu.js:relayout()` with `this._actorDestroyed` and wrap `Main.layoutManager.uiGroup`
+    / stage checks safely during shutdown.
+
+[LOGIC BUG G2-11 | MEDIUM] extension.js:1248-1251 — PULSE bootstrap triggers double launch via _queuePulseReload()
+  Trace:
+    `pulse-bootstrap-helper.py` writes `pulse-zip`, `pulse-topics`, `pulse-configured`, and
+    `active-desktop='pulse'`. If any `pulse-*` key notification arrives right after `active-desktop`
+    switches to `'pulse'`, `_queuePulseReload()` fires 350ms later, kills the freshly-launched PULSE
+    windows, and launches them a second time.
+  Fix:
+    Ignore `pulse-configured` in `_queuePulseReload()` (or cancel `_pulseReloadId` when
+    `_applyDesktopSwitch('pulse')` just started fresh PULSE windows).
+
+[LOGIC BUG G2-12 | MEDIUM] extension.js:225-241 — Terminal & Scratch PinnedWindows share state across BASE WS1 and WS2
+  Trace:
+    `_terminal` and `_scratch` have `workspaceIndex: null`. Opening `TERM` in `NODE://` on BASE WS1
+    and switching to BASE WS2 leaves the terminal window on WS1 while `NodeWidget` (the same actor
+    reused across WS1/WS2) still shows the `TERM` chip active on WS2 with no terminal visible.
+  Fix:
+    Either stick `_terminal` / `_scratch` to the active workspace when shown (moving them on
+    workspace switch while `showCards` is true) or minimize them when leaving the workspace where
+    they were opened.
+
+
+---------------------------------------------------------------------
+GROUP 3 AUDIT: Resource Reclaim, Overview Isolation, Dock Filter
+Files: lib/resourceLifecycle.js, usr/bin/j-os-resource-ctl,
+       lib/overviewIsolation.js, lib/dockFilter.js
+---------------------------------------------------------------------
+
+[LOGIC BUG G3-1 | HIGH] lib/overviewIsolation.js:20-36 — Misses WorkspaceThumbnail._isOverviewWindow & Alt+Tab switcher
+  Trace:
+    `OverviewDesktopIsolation` patches `Workspace.Workspace.prototype._isOverviewWindow`, but does
+    not patch `WorkspaceThumbnail.WorkspaceThumbnail.prototype._isOverviewWindow` (the top workspace
+    strip in Activities Overview) nor GNOME's `Alt+Tab` (`WindowSwitcherPopup` / `AppSwitcherPopup`).
+    Minimized background BASE/PULSE windows (e.g. Suno streaming music on PULSE, or reclaimed BASE
+    windows) still appear in `Alt+Tab`, and any unminimized inactive-desktop window still shows in
+    workspace thumbnails.
+  Fix:
+    Also hook `WorkspaceThumbnail.WorkspaceThumbnail.prototype._isOverviewWindow(win)` (checking
+    `win.get_meta_window()`) and optionally filter inactive-desktop windows in `Alt+Tab`.
+
+[LOGIC BUG G3-2 | HIGH] usr/bin/j-os-resource-ctl:105-147 — Media detection fails OPEN on pw-dump/busctl timeout
+  Trace:
+    Both `has_active_pipewire_media()` (line 110) and `has_active_mpris_media()` (line 145) catch
+    any exception/timeout and `return False`. Under heavy CPU load, if `pw-dump` times out (>2s),
+    `check-media` returns exit 0 ("silent") and can close an active PULSE media window or reclaim
+    an active music stream.
+  Fix:
+    Treat `pw-dump` timeout/error as fail-safe (`EXIT_MEDIA_ACTIVE` / skip action) rather than
+    assuming silence, or retry once before deciding.
+
+[LOGIC BUG G3-3 | HIGH] lib/resourceLifecycle.js:144-162 — sync() resets grace timers AND repeatedly re-reclaims already-reclaimed slots
+  Trace:
+    1) Every workspace switch calls `sync(false)`, which loops over ALL inactive slots and calls
+       `_scheduleReclaim(slot.id, slot.win, graceMs)` — cancelling and restarting every inactive
+       slot's grace timer back to 0. Switching between WS2/WS3/WS4 every <8s prevents WS1 from
+       ever being reclaimed.
+    2) Conversely, if WS1 was ALREADY reclaimed, every subsequent switch between WS2 and WS3
+       re-schedules and re-runs `j-os-resource-ctl reclaim` on WS1 again and again.
+  Fix:
+    Track per-slot state (`active` | `pending` | `reclaimed` | `mediaProtected`). Only schedule
+    reclaim when transitioning from `active` -> `inactive` (never reset an already-pending timer
+    or re-reclaim an already-reclaimed slot until `wakeSlot()` marks it active again).
+
+[LOGIC BUG G3-4 | HIGH] usr/bin/j-os-resource-ctl:212-238 — Repeated reclaim has no memory floor (can thrash swap)
+  Trace:
+    `target = int(cur_bytes * 0.75)` has no minimum memory floor. Combined with Bug G3-3, repeated
+    reclaim passes shrink an inactive Chrome cgroup 400MB -> 100MB -> 25MB -> 6MB, forcing the
+    kernel to thrash hot Wayland/IPC pages into swap.
+  Fix:
+    Enforce a minimum `memory.current` floor (e.g. `MIN_KEEP_BYTES = 64 * 1024 * 1024`) so
+    `target = max(0, cur_bytes - max(MIN_KEEP_BYTES, int(cur_bytes * 0.25)))`.
+
+[LOGIC BUG G3-5 | HIGH] lib/dockFilter.js:146-154 — Uncancelled idle & disposed-actor access on dash._box child-added
+  Trace:
+    `dash._box.connect('child-added', (_box, actor) => GLib.idle_add(..., () => this._hideOneActor(actor, ...)))`
+    captures a transient `actor` without checking disposal and does not track/remove the idle source
+    ID in `destroy()`. If Ubuntu Dock disposes the item before idle runs, GJS logs disposed-object
+    warnings (same bug fixed in `chromeDockFocus.js`).
+  Fix:
+    Replace per-actor `GLib.idle_add` with `this._scheduleScan()` so scans always iterate live
+    `dash._box.get_children()`.
+
+[LOGIC BUG G3-6 | MEDIUM] lib/dockFilter.js:69-72 — `title:` match tokens leak into app-ID substring filter
+  Trace:
+    `center-app-match` and `workspace2-app-match` contain `title:...` tokens (e.g. `title:microsoft copilot`),
+    which `extension.js` strips via `rawTok.startsWith('title:')`. `DockFilter._hiddenMatchers()`
+    forgets to skip `title:` tokens and adds them literally to `substrings`.
+  Fix:
+    Skip tokens starting with `title:` in `DockFilter._hiddenMatchers()`.
+
+[LOGIC BUG G3-7 | LOW] lib/resourceLifecycle.js:124-138 — Redundant per-switch cgroup.freeze main-thread file I/O
+  Trace:
+    Now that `j-os-resource-ctl` performs live unfrozen `memory.reclaim` (never setting
+    `cgroup.freeze = 1`), `wakeSlot()` still synchronously checks and writes `'0'` to
+    `cgroup.freeze` on GNOME Shell's main thread on every workspace switch.
+  Fix:
+    Keep the one-time startup `unfreeze-all` safety sweep and remove redundant per-switch
+    `cgroup.freeze` writes from `wakeSlot()`.
+
+
+---------------------------------------------------------------------
+GROUP 4 AUDIT: Widgets, Lock Screen, Theme/CSS, Prefs, Schema
+Files: widgets/*.js, prefs.js, stylesheet.css, gschema.xml
+---------------------------------------------------------------------
+
+[LOGIC BUG G4-1 | HIGH] widgets/gearMenu.js:124-148 — Missing _actorDestroyed guard in relayout() and applyTheme()
+  Trace:
+    Line 103 sets `this._actorDestroyed = true` on actor destroy, and `destroy()` checks it at
+    line 222, but `applyTheme()` (line 125) and `relayout()` (line 132) omit `|| this._actorDestroyed`.
+    During logout/shutdown relayouts, lines 146-147 touch the disposed `St.Button` and throw GJS
+    disposed-object errors (confirmed in earlier Shell logs).
+  Fix:
+    Guard both methods with `if (this._destroyed || this._actorDestroyed || !this.actor) return;`.
+
+[LOGIC BUG G4-2 | HIGH] widgets/lockOverlay.js:65-74, 169-218 vs prefs.js:249-260 — Symbol PINs impossible to unlock + focus hijack
+  Trace:
+    1) `prefs.js` uses `Adw.PasswordEntryRow` which accepts arbitrary characters (symbols, spaces),
+       while `LockCard` keypad only has digits `0-9` and its keyboard handler (line 72) rejects
+       anything outside `/^[0-9a-zA-Z]$/`. Setting a PIN with any symbol permanently prevents
+       unlocking lock-screen widgets.
+    2) `LockCard._showPinPad()` calls `this.actor.grab_key_focus()` (line 187) on `screenShieldGroup`,
+       stealing keyboard focus away from GNOME's lock-screen password prompt.
+    3) No failed-attempt cooldown/rate limit on PIN verification.
+  Fix:
+    Restrict PIN input in `prefs.js` to digits (or allow printable ASCII in `LockCard` key handler),
+    release focus back on Escape/Lock, and add brief backoff after repeated wrong PINs.
+
+[LOGIC BUG G4-3 | HIGH] widgets/clipboard.js:44-48 & extension.js:416-423 — Clipboard copies made in BASE WS3 Chrome / WS4 are lost
+  Trace:
+    When `workspace-ui-visibility-enabled` is true, switching to BASE WS3 (Google Chrome) or BASE
+    WS4 calls `_destroyWidget('clipboard')`, which disconnects `Meta.Selection` `'owner-changed'`
+    (line 142). Everything copied while browsing in Chrome on WS3 is missed — only the single last
+    item is captured when returning to BASE WS1.
+  Fix:
+    Move `Meta.Selection` clipboard history collection into a lightweight persistent service owned
+    by `extension.js` (active across all workspaces), and have `ClipboardWidget` render from that
+    shared history store.
+
+[LOGIC BUG G4-4 | HIGH] widgets/media.js:459-476, 252-275 — Remote https:// / data: album art renders blank + NameOwnerChanged owner swap ignored
+  Trace:
+    1) Chrome/Suno/YouTube MPRIS passes `https://...` or `data:image/...` for `mpris:artUrl`.
+       `Gio.FileIcon.new(Gio.File.new_for_uri(artUrl))` sets a non-local `FileIcon` that St
+       frequently fails to render (especially `data:` URIs or offline/GVfs-disabled sessions),
+       clearing `DEFAULT_ART` and leaving the album art square blank.
+    2) In `NameOwnerChanged` (line 133), if a player restarts and changes bus owner while keeping
+       the same name, `_addPlayer(name)` sees `this._players.has(name)` and returns early without
+       re-fetching fresh metadata/position.
+  Fix:
+    Only pass `file://` or local paths to `Gio.FileIcon` (or fetch `https://` art asynchronously
+    to a cached temp file via `Soup`/helper and fall back cleanly to `DEFAULT_ART`), and call
+    `this._fetch(name)` when `NameOwnerChanged` reports a new owner for an existing bus name.
+
+[LOGIC BUG G4-5 | MEDIUM] widgets/vitals.js:250-267 — NET rate spike / division edge case on interface churn
+  Trace:
+    1) `sec = (now - this._netPrev.t) / 1e6` has no `sec > 0` guard before dividing.
+    2) When a network interface (VPN `tun0`, Wi-Fi, USB Ethernet) comes up with non-zero kernel
+       byte counters, `(rx - this._netPrev.rx) / sec` creates a huge fake spike that inflates
+       `this._netMax` and flattens the sparkline for minutes.
+  Fix:
+    Guard `sec >= 0.2`, track counters per interface (skipping newly appeared interfaces for 1 tick),
+    and clamp negative deltas cleanly.
+
+[LOGIC BUG G4-6 | MEDIUM] widgets/vitals.js:169-178 — Temp sensor lookup hardcodes temp1_input
+  Trace:
+    `_findTempSensor()` only tests `temp1_input` under each `hwmon` directory. Some hardware
+    monitors (`coretemp`, `k10temp`) expose CPU temperature on `temp2_input` or `temp3_input`
+    without `temp1_input`, hiding the TEMP section altogether.
+  Fix:
+    Scan `temp*_input` files inside matched `hwmon` directories and pick the first readable one.
+
+[LOGIC BUG G4-7 | MEDIUM] widgets/media.js, node.js, scratch.js, stylesheet.css — Active chips and secondary labels ignore custom theme colors
+  Trace:
+    `stylesheet.css` hardcodes cyan (`#55e6ff`, `rgba(231, 251, 255, 0.85)`) for `.jos-chip-active`,
+    `.jos-media-artist`, `.jos-time-label`, and `.jos-button`. When the user customizes J_OS accent
+    and text colors (e.g. amber `#ffb84d`), `LOG`/`TERM`/`EDIT` active chips and media timestamps
+    stay hardcoded cyan.
+  Fix:
+    Apply `theme.accentColor` and `theme.textColor` to active chips and secondary labels inside
+    each widget's `applyTheme()`.
+
+[LOGIC BUG G4-8 | LOW] prefs.js:48, 115, 176 — GSettings signal handlers not disconnected on Preferences window close
+  Trace:
+    `colorRow()`, `makeSyncedEntry()`, and `pulseRow` connect `changed::` handlers to `settings`
+    without disconnecting them on `window.connect('close-request', ...)`. Reopening Preferences
+    within the same Extensions process accumulates dead widget callbacks until GC.
+  Fix:
+    Collect handler IDs in `fillPreferencesWindow()` and disconnect them on `window.connect('close-request', ...)`.
+
+
+---------------------------------------------------------------------
+GROUP 5 AUDIT: Python Helpers, CLI Launchers, DEBIAN Packaging
+Files: onboard-helper.py, pulse-bootstrap-helper.py, pulse-news-server.py,
+       manager-helper.py, scratch-helper.py, terminal-helper.py,
+       usr/bin/*, start.sh, DEBIAN/*
+---------------------------------------------------------------------
+
+[LOGIC BUG G5-1 | HIGH] onboard-helper.py:1192-1205 vs usr/bin/j-os-webapp:35-77 — Wizard sign-in opens wrong Chrome Beta profile
+  Trace:
+    `_open_current_site_for_signin()` launches Chrome Beta with `--profile-directory=Default`
+    (which uses `~/.config/google-chrome-beta`), whereas `j-os-webapp` now runs each slot in
+    its own isolated `~/.local/share/j-os/webapp-profiles/ws<N>` once `.jos-seeded` exists.
+    Re-running the wizard to change WS1 or WS2 signs the user into the old profile, leaving
+    the actual pinned webapp logged out!
+  Fix:
+    Pass `--user-data-dir=~/.local/share/j-os/webapp-profiles/ws{ws_num}` in
+    `onboard-helper.py:_open_current_site_for_signin()`.
+
+[LOGIC BUG G5-2 | HIGH] onboard-helper.py:510,534 vs usr/bin/j-os-webapp:28-30 — StartupWMClass mismatch in generated .desktop files
+  Trace:
+    `create_webapp_desktop()` writes `StartupWMClass=chrome-<host>__-Default` (or CRX class),
+    while `j-os-webapp` always launches with `--class=jos-webapp-ws{N}`. GNOME's WindowTracker
+    cannot cleanly match the running window to `jos-webapp-ws{N}.desktop`.
+  Fix:
+    Write `StartupWMClass=jos-webapp-ws{ws_num}` in `create_webapp_desktop()`.
+
+[LOGIC BUG G5-3 | HIGH] pulse-news-server.py:72-117 — GSettings updates/snapshots ignored whenever pulse-config.json exists
+  Trace:
+    Line 103 checks `if not cfg['configured'] and gs.get_boolean('pulse-configured'):`.
+    Because `pulse-config.json` already sets `cfg['configured'] = True` at line 78, GSettings
+    changes from Snapshot Load, Reset Desktop, or `gsettings set` are silently ignored forever.
+  Fix:
+    Read GSettings as the authoritative overlay when `gs.get_boolean('pulse-configured')` is true
+    (falling back to `pulse-config.json` only if GSettings is unavailable).
+
+[LOGIC BUG G5-4 | HIGH] pulse-news-server.py:808-827 — Unauthenticated local CSRF on POST /api/reconfigure
+  Trace:
+    `POST http://127.0.0.1:17420/api/reconfigure` spawns `pulse-bootstrap-helper.py --force`
+    without verifying `Origin` or `Referer`. Any website open in BASE WS3 Chrome can silently
+    POST to `127.0.0.1:17420/api/reconfigure` and pop up the PULSE setup GUI.
+  Fix:
+    Reject `POST` requests if an `Origin` header is present and does not match
+    `http://127.0.0.1:<port>` (or require a per-session header/token).
+
+[LOGIC BUG G5-5 | HIGH] manager-helper.py:136-170, 296, 321-334 — Snapshot restore storm, wrong key order, unescaped markup, unhandled I/O errors
+  Trace:
+    1) `load_snapshot()` writes ~40 GSettings keys without `delay()`/`apply()` and without
+       sorting `master-enabled` last (triggering mid-restore extension rebuilds).
+    2) Line 296 passes unescaped `snap['name']` to `Adw.ActionRow(title=...)`.
+    3) `_on_backup_snap` and `_on_delete_snap` have no `try/except` around file I/O.
+  Fix:
+    Use `settings.delay()` / `settings.apply()`, sort `master-enabled` last, escape Pango markup,
+    and catch `OSError` with a toast message.
+
+[LOGIC BUG G5-6 | HIGH] pulse-bootstrap-helper.py:743-748 — Synchronous network HTTP lookup on GTK4 main thread
+  Trace:
+    `_on_save()` calls `lookup_zip_code(zip_code)` synchronously (up to 11s of blocking HTTP
+    timeouts across Zippopotam + Nominatim) directly inside the Save button click callback,
+    freezing the GTK4 UI when offline or slow.
+  Fix:
+    Run the fallback lookup in a background worker thread and finish saving via `GLib.idle_add()`.
+
+[LOGIC BUG G5-7 | MEDIUM] onboard-helper.py:1202 — Unescaped `&` in Adw.Toast causes Pango markup parse error
+  Trace:
+    `self._toast('Opened site in Chrome Beta — sign in, then click Create & Attach')` passes
+    unescaped `&` to `Adw.Toast(title=...)`, triggering the GTK markup error seen in real logs.
+  Fix:
+    Escape with `escape_markup(...)` or set `use_markup=False` on `Adw.Toast`.
+
+[LOGIC BUG G5-8 | MEDIUM] scratch-helper.py:18-26 & terminal-helper.py:18-24 — Hardcoded cyan CSS ignores custom J_OS theme
+  Trace:
+    Both pinned helper windows hardcode `#55e6ff` / `#050f17` CSS and palette colors instead of
+    reading `theme-widget-bg`, `theme-accent-color`, and `theme-text-color` from GSettings.
+  Fix:
+    Read theme colors from GSettings on startup (and listen to `changed::theme-*` to update live).
+
+[LOGIC BUG G5-9 | MEDIUM] start.sh:30-34 — Unconditionally disables DING even when ubuntu-classic-workspace-enabled is true
+  Trace:
+    `turn_on()` disables `ding@rastersoft.com` without checking `ubuntu-classic-workspace-enabled`
+    (unlike `j-os-apply-user-config`).
+  Fix:
+    Skip disabling DING in `start.sh` when `ubuntu-classic-workspace-enabled` is `true`.
+
+[LOGIC BUG G5-10 | MEDIUM] usr/bin/j-os-webapp:40-75 — Profile seeding copies live Chromium Preferences & SQLite files
+  Trace:
+    If Chrome Beta is running during first-time seeding of `webapp-profiles/ws<N>`, copying
+    `Default/Preferences` copies `"exit_type":"Crashed"` (triggering Chrome's "Restore pages?"
+    banner) and may copy in-flight SQLite WAL files.
+  Fix:
+    After seeding `Default/Preferences`, patch `"exit_type":"Normal"` in the copied copy and
+    skip `*-journal` / lock files cleanly.
+
+[LOGIC BUG G5-11 | LOW] pulse-news-server.py:86-118 — Thread-unsafe per-request Gio.Settings creation in ThreadingMixIn
+  Trace:
+    Every HTTP request in `ThreadingMixIn` worker threads calls `Gio.SettingsSchemaSource.new_from_directory()`
+    and instantiates `Gio.Settings` concurrently (GLib/Gio settings aren't thread-safe across
+    arbitrary worker threads, and re-reading schema files on every `/api/health` is wasted I/O).
+  Fix:
+    Serialize GSettings reads under a lock or cache the `Gio.Settings` instance / read from a
+    lightweight cached snapshot refreshed periodically.
+
+
+=====================================================================
+DEEP LOGIC AUDIT MASTER SUMMARY — 46 TOTAL LOGIC BUGS IDENTIFIED
+=====================================================================
+  Group 1 (Layout, Display, Pinning, Policy, Snapshots): 8 bugs  (5 HIGH, 3 MEDIUM)
+  Group 2 (BASE/PULSE, Chrome WS3, Dock Focus, DING):   12 bugs  (8 HIGH, 4 MEDIUM)
+  Group 3 (Resource Reclaim, Overview, Dock Filter):     7 bugs  (5 HIGH, 1 MEDIUM, 1 LOW)
+  Group 4 (Widgets, Lock Screen, Theme/CSS, Prefs):      8 bugs  (4 HIGH, 3 MEDIUM, 1 LOW)
+  Group 5 (Python Helpers, Launchers, Packaging):       11 bugs  (6 HIGH, 4 MEDIUM, 1 LOW)
+  ---------------------------------------------------------------------
+  TOTAL: 46 verified source-level bugs (28 HIGH, 15 MEDIUM, 3 LOW)
+=====================================================================
+
+
+---------------------------------------------------------------------
+GROUP 1 DEEP 5-MIN AUDIT ADDENDUM (18:42:40 -> 18:48:39, 5m58s active)
+Additional bugs proven via GNOME 50 libshell-18.so / Meta-18 / probes:
+---------------------------------------------------------------------
+
+[LOGIC BUG G1-9 | HIGH] lib/displayConfig.js:228-269 — Mirrored displays & PHYSICAL layout-mode (mode=2) broken
+  Trace:
+    1) Inside a mirrored logical monitor (`memberSpecs.length > 1`), `pickBestModeAndScale()` runs
+       independently per monitor — risking mismatched resolutions/scales on mirrored outputs.
+    2) When Mutter reports `layout-mode === 2` (PHYSICAL coordinates), line 237 still computes
+       `modeWidth = Math.round(pick.mode.width / targetScale)` (logical pixels) instead of physical
+       pixels, causing adjacent HiDPI monitors to overlap and fail `ApplyMonitorsConfig` verify.
+  Fix:
+    Skip auto-reconfiguring mirrored logical monitors (`memberSpecs.length > 1`), and only divide
+    by `targetScale` when `layoutMode === 1` (LOGICAL).
+
+[LOGIC BUG G1-10 | HIGH] lib/layout.js + widgets/desktopSwitcher.js vs Shell 50 ui/layout.js:268,883 — Switcher floats over Activities Overview
+  Trace:
+    Verified in `/usr/lib/gnome-shell/libshell-18.so` (`ui/layout.js:268,883`): `addChrome()`
+    places extension actors directly below `top_window_group`, which is ABOVE `overviewGroup`.
+    `extension.js` hides `desktopSwitcher` on lock screen (`_syncLocked`), but never hides it when
+    `Main.overview` opens — so the bottom-left `|BASE| |2| |3| |4|` frame floats over Overview.
+  Fix:
+    Connect `Main.overview` `'showing'` / `'hidden'` to hide/restore `desktopSwitcher` (or check
+    whether the user wants it hidden during Overview).
+
+[LOGIC BUG G1-11 | MEDIUM] lib/pinnedWindow.js:26 — Module-level OWNERS uses strong Map instead of WeakMap
+  Trace:
+    `const OWNERS = new Map()` holds strong references to `Meta.Window` objects. If an error
+    interrupts teardown or a window never emits `unmanaged`, `Meta.Window` GObjects remain pinned
+    in memory for the lifetime of GNOME Shell.
+  Fix:
+    Change `const OWNERS = new WeakMap()` (no iteration over `OWNERS` is used anywhere).
+
+[PROVEN NUMERICALLY — G1-1 & G1-4]
+  - `layout.js` on 1536x864 (`workBottom=808`): at `contentPercent=95%` or `100%`, `switcherBottom`
+    is `840` — confirmed **+32px overflow** directly on top of the 56px bottom VitalsBar.
+  - `displayConfig.js`: confirmed 1920x1080@1.5x is forced to `1.0x`, and 4K@1.0x is forced to `2.0x`.
+  - `Meta-18` typelib verified: all 19 `Meta.Window` methods called in `pinnedWindow.js` exist in GNOME 50.
+
+
+
+---------------------------------------------------------------------
+GROUP 2 DEEP 5-MIN AUDIT ADDENDUM (18:52:56 -> 18:58:00+, 5m+ active)
+Additional bugs proven via GNOME 50 libshell-18.so, DING source,
+Ubuntu Dock source, and executable GJS probes:
+---------------------------------------------------------------------
+
+[LOGIC BUG G2-13 | HIGH] extension.js:708-715 — _activateBaseChromeFromDock() fallback crashes or misbehaves on sticky Chrome window
+  Trace:
+    Verified in `/usr/lib/gnome-shell/libshell-18.so` (`ui/main.js:923`): `Main.activateWindow(window)`
+    calls `window.get_workspace().index()` when the 3rd `workspaceNum` argument is omitted.
+    When `chrome-dock-focus-enabled=true` without `chrome-workspace-enabled`, lines 711-715 call
+    `existing.change_workspace_by_index(wsIdx, false)` and `Main.activateWindow(existing)` without
+    first calling `existing.unstick()` (if `existing.is_on_all_workspaces()`) and without passing
+    `wsIdx` to `Main.activateWindow(existing, global.get_current_time(), wsIdx)`.
+  Fix:
+    Unstick `existing` if `is_on_all_workspaces()`, then call
+    `Main.activateWindow(existing, global.get_current_time(), wsIdx)`.
+
+[LOGIC BUG G2-14 | HIGH] lib/classicWorkspace.js:207-239 vs DING emulateX11WindowType.js:300-304 — Hides & traps DING's own dialogs (Properties, Rename, Settings)
+  Trace:
+    Verified in `/usr/share/gnome-shell/extensions/ding@rastersoft.com/emulateX11WindowType.js:300-304`:
+    DING adds EVERY window owned by its `Meta.WaylandClient` — including Properties, Rename, New Folder,
+    and Desktop Icons Settings dialogs — to `x11Manager._windowList`. DING marks only desktop icon grid
+    windows with `window.customJS_ding._keepAtBottom === true` (lines 199-204, 411, 419).
+    `classicWorkspace.js:_applyToWindow()` blindly loops over all windows in `mgr._windowList`, forcing
+    them onto `targetWsIdx`, hiding their actors, setting `actor.reactive = false`, and trapping them
+    with `_watchActor()` whenever leaving BASE WS4.
+  Fix:
+    Filter `_applyToWindow()` strictly to desktop-grid windows (`if (!win.customJS_ding?._keepAtBottom) return;`).
+
+[LOGIC BUG G2-15 | HIGH] lib/classicWorkspace.js:198-205 & 231 — _unwatchAllActors() never restores actor.reactive = true on teardown
+  Trace:
+    `_applyToWindow()` sets `actor.reactive = false` (line 231) whenever the user is not on BASE WS4.
+    On `destroy()` (e.g. disabling J_OS or toggling `master-enabled=false` while on WS1–WS3 or PULSE),
+    `_unwatchAllActors()` calls `actor.show()` (line 202) but NEVER restores `actor.reactive = true`.
+    Result: DING desktop icons reappear visually as completely unclickable dead ghosts until Shell restart.
+  Fix:
+    Restore `actor.reactive = true` inside `_unwatchAllActors()` alongside restoring `_showInAllDesktops = true`
+    (already noted in G2-9).
+
+[LOGIC BUG G2-16 | HIGH] extension.js:335-346 — Clicking already-active desktop button triggers full destructive rebuild
+  Trace:
+    In `_requestDesktopSwitch(target)`:
+      `if (this._settings.get_string('active-desktop') !== desired) { ... } else { this._applyDesktopSwitch(desired); }`
+    Clicking `BASE` while already on `BASE` (or `PULSE` while already on `PULSE`) enters the `else` branch
+    and runs `_applyDesktopSwitch(desired)`, destroying and recreating all `PinnedWindow` instances
+    (`_centerWs1`/`_centerWs2` or all 4 `_pulsePins`), dropping pending trackers, re-running
+    `_teardownPulseWebapps()`, and re-scheduling auto-launches.
+  Fix:
+    Guard `_requestDesktopSwitch`: if `this._activeDesktop === desired && this._settings.get_string('active-desktop') === desired`, return early as a no-op.
+
+[LOGIC BUG G2-17 | MEDIUM] extension.js:362 & 636-639 + lib/chromeWorkspace.js:203-207 — Secondary Chrome windows leak visibly onto PULSE while hidden from Overview
+  Trace:
+    `chromeDockFocus.js` intentionally preserves `Ctrl+Click` to open additional Chrome Stable windows.
+    When switching BASE -> PULSE, `ChromeWorkspaceManager.suspend()` only minimizes `this._pin?.window`
+    (Window #1). Any 2nd Chrome window stays unminimized and visible on top of PULSE, while
+    `OverviewDesktopIsolation` (`_isBaseManagedWindow`, lines 636-639) hides ALL `isActualGoogleChromeWindow`
+    windows from Activities Overview — creating an unmanageable ghost window on PULSE.
+  Fix:
+    In `ChromeWorkspaceManager.suspend()`, iterate `global.get_window_actors()` and minimize all matching
+    actual Google Chrome windows (tracking them to restore on `resume()` if desired).
+
+[LOGIC BUG G2-18 | HIGH] extension.js:906 & 924-932 — Newly added _stopPulseServer() timeout leaks source ID & kills server under live media PULSE window
+  Trace:
+    1) Line 925 calls `GLib.timeout_add(GLib.PRIORITY_LOW, 1500, ...)` without storing or cancelling the
+       source ID in `_clearTimers()` / `_teardown()`.
+    2) Because line 906 already sets `this._pulsePins[i] = null` for every slot BEFORE the async
+       `checkWindowMediaAndAct()` runs, line 927's guard `!this._pulsePins.some(p => p?.window)` is
+       ALWAYS `true` — even when a media-playing PULSE window was intentionally kept alive via `onKeep`.
+       1.5s later, `_stopPulseServer()` kills `pulse-news-server.py` underneath that live PULSE tab.
+  Fix:
+    Store & cancel the timer ID (`_pulseStopServerId`), and check actual open PULSE windows via
+    `global.get_window_actors().some(a => this._isPulseWindow(a.meta_window))` before stopping the server.
+
+[LOGIC BUG G2-19 | HIGH] lib/chromeWorkspace.js:48 — Non-Default Chrome Stable PWAs bypass exclusion regex & get hijacked into WS3
+  Trace:
+    Proven via GJS probe (`probe_g2_run.mjs`): line 48 excludes only `/^chrome-[a-p]{32}-default$/`.
+    Any Chrome Stable PWA created under `Profile 1`, `Profile 2`, or a named profile has
+    `wm_class_instance = chrome-<32-char>-profile_1` and `wm_class = Google-chrome`. It bypasses the
+    `-default` regex and matches line 65 (`v === 'google-chrome'`), so WS3 adopts and resizes the user's
+    PWA as main Google Chrome.
+  Fix:
+    Broaden regex to `/^chrome-[a-p]{32}-/` (matching any profile suffix).
+
+[LOGIC BUG G2-20 | MEDIUM] lib/chromeWorkspace.js:53 & extension.js:621 — Title substring 'j_os pulse' misclassifies normal Chrome tabs
+  Trace:
+    Proven via GJS probe (`probe_g2_run.mjs`): both `isActualGoogleChromeWindow` (line 53) and
+    `extension.js:_isPulseWindow` (line 621) check `title.includes('j_os pulse')` without restricting
+    to webapp/non-tabbed Chrome windows. Viewing any webpage whose title contains "J_OS Pulse" (e.g.
+    GitHub repo, docs, blog) in normal Google Chrome causes `isActualGoogleChromeWindow()` to return
+    `false` AND `_isPulseWindow()` to return `true` — hiding the user's normal Chrome window from
+    Activities Overview on BASE!
+  Fix:
+    Only treat `title.includes('j_os pulse')` as a PULSE window when the window is NOT a normal tabbed
+    browser window (i.e. `!title.endsWith(' - google chrome') && !title.endsWith(' - google chrome beta')`)
+    or match strictly on `jos-pulse-*` / `chrome-127.0.0.1_17420` IDs.
+
+[LOGIC BUG G2-21 | MEDIUM] lib/chromeWorkspace.js:75-86 — readChromeExitType() uses unanchored regex + sync main-thread file read
+  Trace:
+    Proven via GJS probe (`probe_g2_run.mjs`): `text.match(/"exit_type"\s*:\s*"([^"]+)"/)` matches the
+    FIRST `"exit_type"` key anywhere in `Default/Preferences` (which can belong to an extension or
+    nested dict), returning `'Crashed'` even when `profile.exit_type` is `'Normal'`. Also uses
+    synchronous `GLib.file_get_contents()` on a potentially multi-MB JSON file on GNOME Shell's main thread.
+  Fix:
+    Parse `JSON.parse(text)?.profile?.exit_type` (or read asynchronously via `Gio.File.load_contents_async`).
+
+[LOGIC BUG G2-22 | MEDIUM] extension.js:750-751, 798-802 & 881 — Generic subdomain titleTokens & un-scoped PULSE claim fallback
+  Trace:
+    1) Proven via GJS probe (`probe_g2_webapps.mjs`): for URLs like `https://music.youtube.com`,
+       `https://play.spotify.com`, or `https://news.ycombinator.com`, `hostStem` (`music`, `play`,
+       `news`) is not in the tiny 6-word stop-list `['mail','docs','apps','chat','home','auth']`,
+       adding generic words (`'music'`, `'play'`, `'news'`) to `titleTokens`. Any other Chrome Beta
+       PWA whose title contains `'music'` or `'play'` matches `isWebappSurface(win)` + `titleList`
+       at lines 798-802 and gets hijacked into WS1/WS2.
+    2) At line 881, all 4 PULSE slots share the identical unscoped fallback
+       `windowIds(win).some(v => v.startsWith('chrome-127.0.0.1'))` — missing the `:17420` port AND
+       allowing rapid WS1->WS2 PULSE switches to cross-claim another slot's still-loading window or
+       an unrelated user `127.0.0.1` Chrome app.
+  Fix:
+    Derive `titleTokens` from the registrable domain label (e.g. `youtube`, `spotify`, `ycombinator`)
+    rather than generic subdomains, and scope PULSE `claim` strictly to `isPulseSurface(win)` or
+    `chrome-127.0.0.1_17420` only when no other PULSE slot owns that `wsNum`.
+
+[PROVEN VIA GJS PROBES — GROUP 2]
+  - `probe_g2_run.mjs`: confirmed 5/9 Chrome matcher edge cases fail (`Profile 1 PWA`, `DevTools`,
+    `Picture in picture`, `Task Manager`, and `"J_OS Pulse"` tab title) + confirmed `readChromeExitType`
+    regex false-matches `"Crashed"` when `profile.exit_type` is `"Normal"`.
+  - `probe_g2_webapps.mjs`: confirmed generic subdomain words (`music`, `play`, `news`) leak into
+    `titleTokens` for WS1/WS2 webapp matching.
+
+
+
+---------------------------------------------------------------------
+GROUP 3 DEEP 5-MIN AUDIT ADDENDUM (19:06:05 -> 19:11:15, 5m09s active)
+Additional bugs proven via GNOME 50 libshell-18.so (workspaceThumbnail.js,
+altTab.js, dash.js, switcherPopup.js), live PipeWire/cgroup inspection,
+and executable GJS/Python probes:
+---------------------------------------------------------------------
+
+[LOGIC BUG G3-8 | HIGH] lib/resourceLifecycle.js:247-273 — _sweepMediaProtected() drops PULSE close sweep when freeze-reclaim is OFF & leaks stale IDs
+  Trace:
+    1) Lines 248-251 clear `this._mediaProtected` and return whenever `webapp-freeze-reclaim-enabled`
+       is `false`, even if `pulse-close-on-desktop-switch-enabled` is `true` — preventing lingering
+       media-protected PULSE windows from ever closing after media stops.
+    2) If a slot disappears from `getSlots()`, its ID is never pruned from `_mediaProtected`, so the
+       15s periodic timer keeps waking up forever.
+    3) Callback property name mismatch (`onSilent` vs `onSilentClose`) between `extension.js` and
+       `resourceLifecycle.js:259` must be aligned to `onSilentClose`.
+  Fix:
+    Always sweep slots with `slot.onSilentClose` regardless of `isFreezeEnabled()`, prune any
+    `_mediaProtected` IDs absent from the current `slots` list, and unify on `onSilentClose`.
+
+[LOGIC BUG G3-9 | HIGH] usr/bin/j-os-resource-ctl:78-131 — PipeWire check misses client.id-only PIDs, Stream/Input/Audio (calls/mic), and child cgroups
+  Trace:
+    Proven via Python probe against synthetic PipeWire dump:
+    1) `has_active_pipewire_media()` only inspects `node.info.props['application.process.id']`. When
+       PipeWire sets `application.process.id` on the owning `PipeWire:Interface:Client` referenced by
+       `node.info.props['client.id']`, active audio playback is missed (`detected=False`).
+    2) Only `Stream/Output/Audio` and `Stream/Output/Video` are checked; active microphone / voice
+       calls (`Stream/Input/Audio`, e.g. Meet/Discord/Copilot Voice) are missed.
+    3) `read_cgroup_pids()` and `pid_in_cgroup()` only match exact `cg_dir` (not nested child cgroups).
+  Fix:
+    Index `PipeWire:Interface:Client` IDs -> PIDs as fallback when node lacks `application.process.id`,
+    protect `Stream/Input/Audio` as well, and walk child `cgroup.procs` / match `cg_dir + '/'`.
+
+[LOGIC BUG G3-10 | HIGH] lib/dockFilter.js:48-101 — Substring match can hide actual Google Chrome Stable (google-chrome.desktop)
+  Trace:
+    Proven via GJS probe (`probe_g3_dockfilter.mjs`): if `center-app-match` or `workspace2-app-match`
+    contains a broad token (e.g. `google`, `chrome`), `_isHiddenApp()` matches `google-chrome.desktop`
+    and hides actual Google Chrome Stable from Ubuntu Dock.
+  Fix:
+    Never hide `google-chrome.desktop` (or `google-chrome-beta.desktop`) via substring matching unless
+    explicitly listed as an exact `desktopIds` target.
+
+[LOGIC BUG G3-11 | HIGH] lib/resourceLifecycle.js:210-245 — checkWindowMediaAndAct() fails OPEN (closes user tab) on subprocess error
+  Trace:
+    At lines 237-239, any non-zero exit code other than `EXIT_MEDIA_ACTIVE` (e.g. signal kill, OOM,
+    helper crash) falls into `else { onSilent?.(); }`, closing the user's PULSE window on probe failure.
+  Fix:
+    Treat unexpected probe failures fail-safely (invoke `onMediaActive?.()` when provided, or skip
+    destructive action) rather than assuming silence.
+
+[LOGIC BUG G3-12 | HIGH] lib/resourceLifecycle.js:144-162 — Shared cgroup between active & inactive slot causes reclaim of ACTIVE window
+  Trace:
+    If two slots ever share a cgroup (e.g. user custom desktop ID sharing a Chrome Beta profile or
+    secondary browser window), `sync()` schedules reclaim for the inactive slot on the same `cgDir`
+    belonging to the currently ACTIVE slot.
+  Fix:
+    Collect `activeCgroups = new Set()` from all active slots first and never schedule or sweep
+    reclaim for any inactive slot whose cgroup is in `activeCgroups`.
+
+[LOGIC BUG G3-13 | MEDIUM] lib/resourceLifecycle.js:183-199 — Stale wait_check_async callback mutates _mediaProtected after wakeSlot() or destroy()
+  Trace:
+    `_runFreezeReclaim()`'s `wait_check_async` callback neither checks `this._destroyed` nor verifies
+    that `token` is still the current token for `slotId`. If the user wakes the slot while
+    `j-os-resource-ctl reclaim` was returning exit 10, the stale callback re-adds the active slot to
+    `_mediaProtected`.
+  Fix:
+    Track `this._slotTokens.get(slotId)` and ignore stale async completions if `this._destroyed` or
+    `this._slotTokens.get(slotId) !== token`.
+
+[LOGIC BUG G3-14 | MEDIUM] lib/resourceLifecycle.js:275-288 — unfreezeAll() / destroy() does not invalidate in-flight token files
+  Trace:
+    `unfreezeAll()` cancels pending JS timers, but does NOT overwrite `.tok` files in
+    `$XDG_RUNTIME_DIR/j-os-lifecycle`. An already-spawned `j-os-resource-ctl reclaim` subprocess sees
+    a still-matching token and continues reclaiming memory during extension disable/shutdown.
+  Fix:
+    Overwrite token files for all known slots with an `abort-<gen>` token inside `unfreezeAll()`.
+
+[PROVEN VIA SHELL 50 / PROBES — GROUP 3]
+  - Verified in `libshell-18.so` (`ui/workspaceThumbnail.js:461`): `WorkspaceThumbnail._isOverviewWindow(win)`
+    receives a `Meta.WindowActor` (`win.get_meta_window()`), NOT a `Meta.Window`.
+  - Verified in `libshell-18.so` (`ui/altTab.js:589,641,892` & `ui/switcherPopup.js:122`):
+    `WindowSwitcherPopup._getWindowList`, `WindowCyclerPopup._getWindows`, `GroupCyclerPopup._getWindows`,
+    and `AppSwitcherPopup.show` (`_switcherList._removeIcon`) cleanly support empty filtered lists.
+  - Proved G3-2 (fail-open timeout), G3-3 (starvation + re-reclaim thrash), G3-4 (400MB -> 1.6MB no-floor
+    decay), G3-6 (`title:` leak), G3-9 (`client.id` + `Stream/Input/Audio` misses), and G3-10 (`google-chrome.desktop` hidden).
+
+
+
+---------------------------------------------------------------------
+GROUP 4 DEEP 5-MIN AUDIT ADDENDUM (19:13:09 -> 19:18:10+, 5m+ active)
+Additional bugs proven via GNOME 50 libshell-18.so (slider.js,
+screenShield.js, modalDialog.js), Meta-18 typelib, host /sys/class/hwmon,
+and executable GJS probes:
+---------------------------------------------------------------------
+
+[LOGIC BUG G4-9 | HIGH] widgets/media.js:97-106 vs GNOME 50 ui/slider.js:149-185 — Mouse-wheel & keyboard seeking on progress bar silently reverts
+  Trace:
+    Verified in `/usr/lib/gnome-shell/libshell-18.so` (`ui/slider.js:149-185`): `Slider`'s
+    `vfunc_scroll_event` (`this.step`) and `vfunc_key_press_event` (`this._applyDelta`) update
+    `this.value` directly WITHOUT emitting `'drag-begin'` or `'drag-end'`.
+    `media.js` only calls `_commitSeek()` on `'drag-end'` and ignores `'notify::value'` whenever
+    `!this._seeking`, so scrolling or using Left/Right arrows moves the thumb visually and then
+    snaps back 1s later without seeking. Also `_fetch()` (line 306) redundantly calls `_fetchPosition()`
+    even when `props.Position` was already returned by `GetAll`.
+  Fix:
+    Track `this._syncingSeek` around programmatic slider updates and schedule a debounced `_commitSeek()`
+    from `'notify::value'` when `!this._syncingSeek && !this._seeking`.
+
+[LOGIC BUG G4-10 | HIGH] widgets/lockOverlay.js:161, 197, 86-99 vs prefs.js:282-293 — 12-char PIN cap locks out longer PINs, stale _pinDisplay, unreturned focus
+  Trace:
+    Proven via GJS probe (`probe_g4.mjs`):
+    1) `prefs.js` saves arbitrary-length PINs, while `lockOverlay.js:197` hard-caps `_pinBuffer.length >= 12`,
+       permanently locking out any user who sets a 13+ char PIN/passphrase.
+    2) `_clearContent()` destroys `_pinDisplay` without nulling `this._pinDisplay = null`.
+    3) `_showLocked()` never returns keyboard focus to `Main.screenShield._dialog` (verified in
+       `libshell-18.so` `ui/screenShield.js:378,473,516`).
+    4) Changing/clearing `lockscreen-pin-hash` while locked does not re-lock open cards.
+  Fix:
+    Allow printable ASCII (`/^[\x20-\x7e]$/`) up to 64 chars (matching `prefs.js`), null `_pinDisplay`
+    in `_clearContent()`, return focus to `Main.screenShield._dialog` / `global.stage.set_key_focus(null)`,
+    add 5-attempt failed-PIN backoff, and rebuild `_lockOverlay` when `lockscreen-pin-hash` changes while locked.
+
+[LOGIC BUG G4-11 | HIGH] widgets/desktopSwitcher.js:144-155 — Missing _actorDestroyed guard in setActiveDesktop() & unguarded modal stacking
+  Trace:
+    `relayout()`, `applyTheme()`, and `_applyButtonTheme()` all check `this._actorDestroyed`, but
+    `setActiveDesktop()` (line 146) omits it — risking disposed-actor access during Shell teardown.
+    `showDesktopSwitchError()` can also stack multiple simultaneous modal dialogs.
+  Fix:
+    Add `|| this._actorDestroyed` guard to `setActiveDesktop()` and track active error dialog instance.
+
+[LOGIC BUG G4-12 | HIGH] widgets/vitals.js:169-178, 184 & widgets/gearMenu.js:135 — Multi-hwmon short-circuit & unguarded primaryIndex < 0
+  Trace:
+    1) `_findTempSensor()` locks in the first `hwmon` directory matching a driver name (`!found[name]`)
+       even if its `temp1_input` is missing/unreadable, skipping valid sensors in sibling `hwmon` dirs
+       or `temp2_input`..`temp5_input` (confirmed 5 inputs on host `coretemp`).
+    2) Both `vitals.js:184` and `gearMenu.js:135` call `getWorkAreaForMonitor(Main.layoutManager.primaryIndex)`
+       without checking `primaryIndex >= 0` during display hotplug transitions.
+  Fix:
+    Scan all `temp*_input` across all matching `hwmon` dirs for the first readable value, and guard
+    `Main.layoutManager.primaryIndex >= 0`.
+
+[LOGIC BUG G4-13 | MEDIUM] widgets/node.js:141, 179 & widgets/media.js:345 — Background lock-screen polling & DateTime null deref
+  Trace:
+    1) `_syncLocked()` hides `this._surface.visible = false`, leaving child widget `this.actor.visible === true`
+       (only `this.actor.mapped` becomes `false`). Thus `NodeWidget` keeps spawning `journalctl` every 5s
+       and `MediaWidget` keeps polling D-Bus while the screen is locked.
+    2) `node.js:179` calls `GLib.DateTime.new_from_unix_local(...).format(...)` without a null check.
+  Fix:
+    Check `this.actor?.mapped` in periodic refresh/tick timers and null-guard `DateTime.new_from_unix_local`.
+
+[LOGIC BUG G4-14 | MEDIUM] widgets/gearMenu.js:109-119 & extension.js:1284-1290 — Open Gear PopupMenu stays open on screen lock
+  Trace:
+    `_syncLocked()` hides `this._gear.actor`, but never closes an open `this._gear._menu` PopupMenu
+    mounted in `Main.uiGroup`. Also `jos-menu-header` ignores custom `theme.accentColor`.
+  Fix:
+    Add `gearMenu.closeMenu()` called on lock screen, and theme the menu header dynamically.
+
+[LOGIC BUG G4-15 | MEDIUM] lib/theme.js:39-47 & prefs.js:220-258 — Malformed rgba() produces NaN CSS + colliding WS3/WS4 spin UI + stale "Freeze" copy
+  Trace:
+    Proven via GJS probe (`probe_g4.mjs`): `parseColor('rgba(.., 10, 20, ..)')` matches `[\d.]+` and
+    outputs `rgba(NaN, 10, 20, NaN)`. Also `prefs.js` allows setting both WS3 & WS4 spin buttons to the
+    same index in the UI, duplicates `hashPin()` instead of importing from `lib/theme.js`, and still
+    describes "Freeze" instead of live unfrozen `memory.reclaim`.
+  Fix:
+    Validate `Number.isFinite()` in `parseColor()`, auto-swap colliding WS3/WS4 indices in `prefs.js`,
+    import `hashPin` from `./lib/theme.js`, and update `prefs.js` copy.
+
+[LOGIC BUG G4-16 | HIGH — SECURITY] widgets/clipboard.js:48, 82-96 — Constructor _capture() bypasses password-manager sensitivity hint & no entry size cap
+  Trace:
+    1) `ClipboardWidget`'s constructor calls `this._capture()` directly (line 48) WITHOUT checking
+       `SENSITIVE_MIMES` (`x-kde-passwordManagerHint`). Because switching BASE WS3 Chrome -> BASE WS1
+       reconstructs `ClipboardWidget`, any password copied from KeePassXC on WS3 is captured in plaintext
+       and rendered on desktop + lock screen!
+    2) `_capture()` has no entry length cap — copying a multi-MB log/blob stores it verbatim in GNOME
+       Shell's JS heap (up to 20× copies).
+  Fix:
+    Move clipboard tracking to persistent `ClipboardHistoryService` in `extension.js`, check
+    `selection.get_mimetypes(Meta.SelectionType.SELECTION_CLIPBOARD)` inside `_capture()` itself
+    (verified available in GNOME 50 `Meta-18` typelib), and enforce `MAX_ENTRY_CHARS = 32768`.
+
+
+
+---------------------------------------------------------------------
+GROUP 5 DEEP 5-MIN AUDIT ADDENDUM (19:21:52 -> 19:26:52+, 5m+ active)
+Additional bugs proven via live Python security probes, desktop-entry
+spec verification, and host shell/packaging checks:
+---------------------------------------------------------------------
+
+[LOGIC BUG G5-12 | HIGH — SECURITY/XSS] pulse-news-server.py:175, 344, 597, 665 — Two XSS vectors in local PULSE HTML page
+  Trace:
+    Proven via Python probe:
+    1) Line 344 + 597 injects raw `json.dumps(topics)` into `<script>let TOPICS = ...;</script>`.
+       A topic containing `</script><img src=x onerror=...>` breaks out of the `<script>` tag.
+    2) `parse_rss_items()` (line 175) accepts arbitrary URI schemes (`javascript:alert(1)`), which
+       line 665 renders directly into `<a href="${esc(it.link)}">`.
+  Fix:
+    Escape `<` as `\u003c` in inline JSON (`topics_json.replace('<', '\\u003c')`), and reject any
+    RSS item link that does not start with `http://` or `https://` in both Python and JS.
+
+[LOGIC BUG G5-13 | HIGH] usr/bin/j-os-webapp:41-80 — Concurrent first-run profile seeding race + SQLite WAL/SHM leak
+  Trace:
+    Two simultaneous launches before `.jos-seeded` exists copy into `$PROFILE_DIR` concurrently,
+    corrupting `Default/Preferences` and SQLite DBs. Also `SKIP_NAMES` omits `*-journal`, `*-wal`,
+    `*-shm` files (and preserves `"exit_type":"Crashed"` per G5-10).
+  Fix:
+    Guard first-time seeding with `flock` (`$PROFILE_DIR/.jos-seed.lock`), skip `*-journal`,
+    `*-wal`, `*-shm`, and patch copied `Default/Preferences` to `"exit_type":"Normal"` /
+    `"exited_cleanly": true`.
+
+[LOGIC BUG G5-14 | HIGH] tmp/build-deb.sh:15-33 — j-os-resource-ctl missing from chmod 0755 & stray __pycache__ risk
+  Trace:
+    `build-deb.sh` explicitly sets `chmod 0755` on every launcher in `usr/bin/` except
+    `j-os-resource-ctl`. If permissions drift, `/usr/bin/j-os-resource-ctl` ships non-executable.
+  Fix:
+    Add `"$PKG_DIR/usr/bin/j-os-resource-ctl"` to `chmod 0755` in `tmp/build-deb.sh`.
+
+[LOGIC BUG G5-15 | MEDIUM] pulse-bootstrap-helper.py:387-397 & 662 — Unbatched 8-key GSettings storm & unescaped Adw.Toast
+  Trace:
+    `save_pulse_config()` writes 8 GSettings keys individually without `settings.delay()` / `apply()`,
+    triggering cascading extension callbacks on save. Also `_toast()` (line 662) omits `escape_markup()`.
+  Fix:
+    Wrap `save_pulse_config()` GSettings writes in `settings.delay()` / `settings.apply()` and
+    escape `_toast()` text.
+
+[LOGIC BUG G5-16 | MEDIUM] manager-helper.py:137, 248, 277-335 — Unescaped Adw.Toast, unguarded basename, unhandled I/O exceptions
+  Trace:
+    `toast()` passes unescaped `msg` to `Adw.Toast`, `load_snapshot()` joins `filename` without
+    `os.path.basename()`, and save/load/backup/delete handlers do not catch `OSError` / `ValueError`.
+  Fix:
+    Escape markup in `toast()` and snapshot row titles, enforce `os.path.basename()`, and wrap file
+    operations in `try/except` with error toasts.
+
+[LOGIC BUG G5-17 | MEDIUM] onboard-helper.py:567-571 & 600-618 — Unescaped `%` in .desktop Exec= URLs & unbatched GSettings writes
+  Trace:
+    Proven via Python probe: `_desktop_quote()` does not escape `%` as `%%` per the FreeDesktop
+    Desktop Entry Specification, so percent-encoded URLs (`%20`, OAuth `redirect_uri=https%3A...`)
+    are corrupted by `Gio.DesktopAppInfo`. Also `apply_workspace_setting()` writes 3 keys without
+    `settings.delay()` / `settings.apply()`.
+  Fix:
+    Escape `%` -> `%%` in `_desktop_quote()` and batch `apply_workspace_setting()` via `delay()` / `apply()`.
+
+[LOGIC BUG G5-18 | MEDIUM — SECURITY] onboard-helper.py:409-415 — _http_fetch() allows file:// scheme from untrusted HTML
+  Trace:
+    `_http_fetch()` passes remote HTML `<link rel="manifest">` and `<link rel="icon">` URLs directly
+    to `urllib.request.urlopen()` without restricting scheme to `http`/`https` — allowing a remote
+    page to trigger local `file://` reads.
+  Fix:
+    Reject any URL in `_http_fetch()` whose scheme is not `http` or `https`.
+
+
+=====================================================================
+FINAL DEEP 5-MIN AUDIT TOTALS (ALL 5 GROUPS COMPLETED & FIXED)
+=====================================================================
+  Live 3-min run bugs (#1-#6):                 6 fixed
+  Group 1 (G1-1 .. G1-11):                    11 fixed  (5m58s active audit)
+  Group 2 (G2-1 .. G2-22):                    22 fixed  (5m17s active audit)
+  Group 3 (G3-1 .. G3-14):                    14 fixed  (5m09s active audit)
+  Group 4 (G4-1 .. G4-16):                    16 fixed  (5m+ active audit)
+  Group 5 (G5-1 .. G5-18):                    18 fixed  (5m+ active audit)
+  ---------------------------------------------------------------------
+  GRAND TOTAL: 87 verified bugs audited, logged, and fixed across prot03!
+=====================================================================

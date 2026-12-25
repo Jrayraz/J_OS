@@ -1,32 +1,39 @@
 #!/usr/bin/env python3
-"""Minimal fast-layer ISO re-bake for J_OS-prot02.
+"""Minimal fast-layer ISO re-bake for the latest J_OS Debian package.
 
-Starts from J_OS-stable-Prot01-amd64.iso (untouched, read-only) and changes ONLY
-the embedded J_OS .deb from Prot01 (j-os-desktop_2.0.6_all.deb) to Prot02
-(J_OS-prot02-all.deb):
-  1. Upgrades j-os-desktop inside casper/ubuntu-server-minimal.ubuntu-server.j-os.squashfs
-     using J_OS-prot02-all.deb (leaving all Ubuntu Desktop, Chrome, Chrome Beta,
-     GNOME extensions, and Python GI packages from Prot01 untouched).
-  2. Replaces /j-os/j-os-desktop_2.0.6_all.deb with /j-os/J_OS-prot02-all.deb and
+Starts from J_OS-stable-Prot01-amd64.iso (untouched, read-only) and upgrades the
+embedded J_OS .deb to the latest build (default: prot05/jos_prot05.deb):
+  1. Upgrades j-os-desktop (and installs any new Ubuntu dependencies via apt-get
+     inside the overlay chroot, falling back to dpkg -i if offline) inside
+     casper/ubuntu-server-minimal.ubuntu-server.j-os.squashfs while leaving
+     Ubuntu Desktop, Chrome, Chrome Beta, and Prot01 base layers intact.
+  2. Replaces /j-os/j-os-desktop_2.0.6_all.deb with /j-os/<latest-deb> and
      updates the matching cp line in Subiquity user-data inside
      casper/ubuntu-server-minimal.ubuntu-server.installer.generic.custom.squashfs.
   3. Repacks the hybrid BIOS+EFI ISO with xorriso using Prot01's exact El Torito/GPT
-     boot parameters into J_OS-prot02/J_OS-prot02-amd64.iso.
+     boot parameters into prot05/J_OS-prot05-amd64.iso (or --output).
+
+Usage:
+  sudo python3 J_OS-prot02/bake-prot02-iso.py
+  sudo python3 J_OS-prot02/bake-prot02-iso.py --deb prot05/jos_prot05.deb --output prot05/J_OS-prot05-amd64.iso
 """
 
+import argparse
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 
-SOURCE_ISO = "/home/jrrosenbum/J_OS/J_OS-stable-Prot01-amd64.iso"
-DEB_PATH = "/home/jrrosenbum/J_OS/J_OS-prot02/J_OS-prot02-all.deb"
-OUTPUT_ISO = "/home/jrrosenbum/J_OS/J_OS-prot02/J_OS-prot02-amd64.iso"
-TARGET_UID = 1000
-TARGET_GID = 1000
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOURCE_ISO = os.path.join(REPO_ROOT, "J_OS-stable-Prot01-amd64.iso")
+DEB_PATH = os.path.join(REPO_ROOT, "prot05", "jos_prot05.deb")
+OUTPUT_ISO = os.path.join(REPO_ROOT, "prot05", "J_OS-prot05-amd64.iso")
+TARGET_UID = int(os.environ.get("SUDO_UID", "1000") or 1000)
+TARGET_GID = int(os.environ.get("SUDO_GID", "1000") or 1000)
 
 LAYER_STEM = "ubuntu-server-minimal.ubuntu-server.j-os"
 CUSTOM_STEM = "ubuntu-server-minimal.ubuntu-server.installer.generic.custom"
@@ -41,6 +48,7 @@ def chroot_run(rootfs, cmd):
     env = os.environ.copy()
     env.update({
         "DEBIAN_FRONTEND": "noninteractive",
+        "NEEDRESTART_MODE": "l",
         "LANG": "C.UTF-8",
         "LC_ALL": "C.UTF-8",
         "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -75,16 +83,46 @@ def umount_list(mounts):
             subprocess.run(["umount", "-l", m], check=False)
 
 
-def main():
-    if os.geteuid() != 0:
-        sys.exit("ERROR: bake-prot02-iso.py must run as root.")
-    if not os.path.isfile(SOURCE_ISO):
-        sys.exit(f"ERROR: Missing source ISO: {SOURCE_ISO}")
-    if not os.path.isfile(DEB_PATH):
-        sys.exit(f"ERROR: Missing Prot02 deb: {DEB_PATH}")
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Re-bake a bootable J_OS ISO from Prot01 base ISO using the newest J_OS .deb."
+    )
+    parser.add_argument(
+        "--source-iso",
+        default=SOURCE_ISO,
+        help=f"Base Prot01 ISO path (default: {SOURCE_ISO})",
+    )
+    parser.add_argument(
+        "--deb",
+        default=DEB_PATH,
+        help=f"Newest J_OS .deb package to bake into the ISO (default: {DEB_PATH})",
+    )
+    parser.add_argument(
+        "--output",
+        default=OUTPUT_ISO,
+        help=f"Output bootable ISO path (default: {OUTPUT_ISO})",
+    )
+    return parser.parse_args()
 
-    os.makedirs("/var/tmp/j-os-prot02-iso-build", exist_ok=True)
-    work_root = tempfile.mkdtemp(prefix="bake-", dir="/var/tmp/j-os-prot02-iso-build")
+
+def main():
+    args = parse_args()
+    source_iso = os.path.abspath(args.source_iso)
+    deb_path = os.path.abspath(args.deb)
+    output_iso = os.path.abspath(args.output)
+
+    if os.geteuid() != 0:
+        sys.exit("ERROR: bake-prot02-iso.py must run as root (use sudo).")
+    if not os.path.isfile(source_iso):
+        sys.exit(
+            f"ERROR: Missing base source ISO: {source_iso}\n"
+            f"Run ./restore-isos.sh --prot01 first to download and verify it."
+        )
+    if not os.path.isfile(deb_path):
+        sys.exit(f"ERROR: Missing J_OS .deb package: {deb_path}")
+
+    os.makedirs("/var/tmp/j-os-iso-build", exist_ok=True)
+    work_root = tempfile.mkdtemp(prefix="bake-", dir="/var/tmp/j-os-iso-build")
     mounts = []
 
     try:
@@ -100,7 +138,7 @@ def main():
             os.makedirs(d, exist_ok=True)
 
         # 1. Mount Prot01 ISO read-only
-        run(["mount", "-o", "loop,ro", SOURCE_ISO, iso_mnt])
+        run(["mount", "-o", "loop,ro", source_iso, iso_mnt])
         mounts.append(iso_mnt)
 
         src_casper = os.path.join(iso_mnt, "casper")
@@ -117,7 +155,7 @@ def main():
         print("=== Unpacking Prot01 j-os.squashfs layer ===", flush=True)
         run(["unsquashfs", "-d", upper, src_jos])
 
-        # 3. Mount L0 + L1 underneath upperdir to chroot-upgrade ONLY j-os-desktop
+        # 3. Mount L0 + L1 underneath upperdir to chroot-upgrade j-os-desktop to the latest deb
         run(["mount", "-o", "loop,ro", src_l0, l0_mnt])
         mounts.append(l0_mnt)
         run(["mount", "-o", "loop,ro", src_l1, l1_mnt])
@@ -127,8 +165,13 @@ def main():
 
         api_mounts = []
         policy_rc = os.path.join(target, "usr", "sbin", "policy-rc.d")
-        deb_name = os.path.basename(DEB_PATH)
+        deb_name = os.path.basename(deb_path)
         deb_in_chroot = os.path.join(target, "tmp", deb_name)
+        resolv_dst = os.path.join(target, "etc", "resolv.conf")
+        resolv_bak = os.path.join(work_root, "resolv.conf.bak")
+        resolv_was_symlink = False
+        resolv_link_target = None
+        resolv_replaced = False
 
         try:
             for fstype, src, rel, opts in [
@@ -147,37 +190,81 @@ def main():
                 run(cmd)
                 api_mounts.append(dst)
 
+            # Temporarily provide host DNS inside chroot so apt-get can fetch any new Prot05 deps
+            if os.path.isfile("/etc/resolv.conf"):
+                if os.path.islink(resolv_dst):
+                    resolv_was_symlink = True
+                    resolv_link_target = os.readlink(resolv_dst)
+                    os.unlink(resolv_dst)
+                elif os.path.isfile(resolv_dst):
+                    shutil.copy2(resolv_dst, resolv_bak)
+                shutil.copyfile("/etc/resolv.conf", resolv_dst)
+                resolv_replaced = True
+
             # Prevent daemon starts inside chroot
             with open(policy_rc, "w", encoding="utf-8") as fh:
                 fh.write("#!/bin/sh\nexit 101\n")
             os.chmod(policy_rc, 0o755)
 
-            shutil.copy2(DEB_PATH, deb_in_chroot)
+            shutil.copy2(deb_path, deb_in_chroot)
             os.chmod(deb_in_chroot, 0o644)
 
             print(f"=== Upgrading j-os-desktop in chroot with {deb_name} ===", flush=True)
-            chroot_run(target, ["dpkg", "-i", f"/tmp/{deb_name}"])
+            try:
+                chroot_run(target, ["apt-get", "update"])
+                chroot_run(
+                    target,
+                    [
+                        "apt-get", "install", "-y", "--no-install-recommends",
+                        "-o", "Dpkg::Options::=--force-confdef",
+                        "-o", "Dpkg::Options::=--force-confold",
+                        f"/tmp/{deb_name}",
+                    ],
+                )
+                chroot_run(target, ["apt-get", "clean"])
+            except subprocess.CalledProcessError:
+                print("WARNING: apt-get install failed in chroot (offline?); falling back to dpkg -i ...", flush=True)
+                chroot_run(target, ["dpkg", "-i", f"/tmp/{deb_name}"])
+
             chroot_run(target, ["glib-compile-schemas", "/usr/share/glib-2.0/schemas"])
             chroot_run(target, ["dconf", "update"])
 
-            print("=== Verifying Prot02 package inside chroot ===", flush=True)
+            print("=== Verifying latest J_OS package inside chroot ===", flush=True)
             chroot_run(
                 target,
                 [
                     "bash", "-c",
                     "dpkg-query -W -f='j-os-desktop=${Version}\\n' j-os-desktop && "
-                    "test -f /usr/share/gnome-shell/extensions/jonathan-desktop@j-os/widgets/desktopSwitcher.js && "
-                    "test -x /usr/share/gnome-shell/extensions/jonathan-desktop@j-os/pulse-bootstrap-helper.py && "
-                    "test -x /usr/share/gnome-shell/extensions/jonathan-desktop@j-os/pulse-news-server.py && "
+                    "EXT=/usr/share/gnome-shell/extensions/jonathan-desktop@j-os && "
+                    "test -f \"$EXT/widgets/desktopSwitcher.js\" && "
+                    "test -f \"$EXT/widgets/clockCalendar.js\" && "
+                    "test -f \"$EXT/widgets/controlCenter.js\" && "
+                    "test -f \"$EXT/lib/desktopAppGroups.js\" && "
+                    "test -f \"$EXT/lib/appGroupsStore.js\" && "
+                    "test -x \"$EXT/pulse-bootstrap-helper.py\" && "
+                    "test -x \"$EXT/pulse-news-server.py\" && "
+                    "test -x \"$EXT/clock-calendar-helper.py\" && "
+                    "test -x \"$EXT/memory-manager-helper.py\" && "
+                    "test -x \"$EXT/network-manager-helper.py\" && "
+                    "test -x \"$EXT/system-debugger-helper.py\" && "
+                    "test -x \"$EXT/systemd-manager-helper.py\" && "
+                    "test -x \"$EXT/cron-manager-helper.py\" && "
+                    "test -x \"$EXT/system-update-helper.py\" && "
+                    "test -x \"$EXT/alarm-alert-helper.py\" && "
                     "test -x /usr/bin/j-os-pulse-webapp && "
                     "test -x /usr/bin/j-os-pulse-bootstrap && "
                     "test -x /usr/bin/j-os-pulse-server && "
                     "test -x /usr/bin/j-os-onboard && "
-                    "test -f /usr/share/gnome-shell/extensions/jonathan-desktop@j-os/schemas/gschemas.compiled && "
+                    "test -x /usr/bin/j-os-alarm-alert && "
+                    "test -x /usr/bin/j-os-net-ctl && "
+                    "test -x /usr/bin/j-os-systemd-ctl && "
+                    "test -x /usr/bin/j-os-cron-ctl && "
+                    "test -x /usr/bin/j-os-update-ctl && "
+                    "test -f \"$EXT/schemas/gschemas.compiled\" && "
                     "test -s /etc/dconf/db/jos && "
                     "grep -Fxq 'system-db:jos' /etc/dconf/profile/user && "
                     "which google-chrome-stable google-chrome-beta && "
-                    "python3 -c 'import gi; gi.require_version(\"Gtk\",\"4.0\"); gi.require_version(\"Adw\",\"1\"); gi.require_version(\"Vte\",\"3.91\"); from gi.repository import Gtk, Adw, Vte; print(\"PYGI OK\")'",
+                    "python3 -c 'import psutil, requests, gi; gi.require_version(\"Gtk\",\"4.0\"); gi.require_version(\"Adw\",\"1\"); gi.require_version(\"Vte\",\"3.91\"); gi.require_version(\"Secret\",\"1\"); from gi.repository import Gtk, Adw, Vte, Secret; print(\"PYGI+DEPS OK\")'",
                 ],
             )
 
@@ -190,6 +277,13 @@ def main():
                 if os.path.lexists(p):
                     os.unlink(p)
         finally:
+            if resolv_replaced:
+                if os.path.lexists(resolv_dst):
+                    os.unlink(resolv_dst)
+                if resolv_was_symlink and resolv_link_target:
+                    os.symlink(resolv_link_target, resolv_dst)
+                elif os.path.isfile(resolv_bak):
+                    shutil.copy2(resolv_bak, resolv_dst)
             umount_list(api_mounts)
 
         # Measure full unpacked size of target (for casper .size & install-sources.yaml)
@@ -204,8 +298,8 @@ def main():
         if os.path.exists(cdrom_in_upper):
             shutil.rmtree(cdrom_in_upper)
 
-        # 4. Copy ISO tree to NVMe staging (excluding the 2 squashfs files + old deb we're replacing)
-        print("=== Staging ISO tree on NVMe ===", flush=True)
+        # 4. Copy ISO tree to staging (excluding the 2 squashfs files + old deb we're replacing)
+        print("=== Staging ISO tree ===", flush=True)
         run([
             "rsync", "-a",
             f"--exclude=/casper/{LAYER_STEM}.squashfs",
@@ -214,10 +308,10 @@ def main():
             f"{iso_mnt}/", f"{new_iso_tree}/",
         ])
 
-        # Copy Prot02 deb into /j-os/
+        # Copy latest deb into /j-os/
         new_jos_dir = os.path.join(new_iso_tree, "j-os")
         os.makedirs(new_jos_dir, exist_ok=True)
-        shutil.copy2(DEB_PATH, os.path.join(new_jos_dir, deb_name))
+        shutil.copy2(deb_path, os.path.join(new_jos_dir, deb_name))
         os.chmod(os.path.join(new_jos_dir, deb_name), 0o644)
 
         # 5. Repack upgraded j-os.squashfs (matching Prot01 compression & -e cdrom)
@@ -251,14 +345,17 @@ def main():
             fh.write(src_yaml_new)
 
         # 6. Update ONLY the deb copy filename inside custom.squashfs user-data
-        print("=== Updating deb reference in custom.squashfs user-data ===", flush=True)
+        print(f"=== Updating deb reference in custom.squashfs user-data -> {deb_name} ===", flush=True)
         run(["unsquashfs", "-d", custom_root, src_custom])
         ud_path = os.path.join(custom_root, "var", "lib", "cloud", "seed", "nocloud", "user-data")
         with open(ud_path, "r", encoding="utf-8") as fh:
             ud_text = fh.read()
-        if "j-os-desktop_*.deb" not in ud_text:
-            raise RuntimeError("Expected 'j-os-desktop_*.deb' line not found in Prot01 user-data")
-        ud_new = ud_text.replace("j-os-desktop_*.deb", deb_name)
+        if "j-os-desktop_*.deb" in ud_text:
+            ud_new = ud_text.replace("j-os-desktop_*.deb", deb_name)
+        elif re.search(r"/j-os/[^\s\"']+\.deb", ud_text):
+            ud_new = re.sub(r"(/j-os/)[^\s\"']+\.deb", rf"\g<1>{deb_name}", ud_text)
+        else:
+            raise RuntimeError("Expected J_OS .deb reference not found in Prot01 user-data")
         with open(ud_path, "w", encoding="utf-8") as fh:
             fh.write(ud_new)
 
@@ -291,31 +388,32 @@ def main():
 
         # 7. Extract exact El Torito/GPT boot flags from Prot01 ISO & repack with xorriso
         rep = subprocess.run(
-            ["xorriso", "-indev", SOURCE_ISO, "-report_el_torito", "as_mkisofs"],
+            ["xorriso", "-indev", source_iso, "-report_el_torito", "as_mkisofs"],
             capture_output=True, text=True, check=True,
         ).stdout
-        import shlex
         boot_flags = []
         for ln in rep.splitlines():
             ln = ln.strip()
             if ln:
                 boot_flags.extend(shlex.split(ln))
 
-        tmp_out_iso = os.path.join(work_root, "J_OS-prot02-amd64.iso")
+        tmp_out_iso = os.path.join(work_root, os.path.basename(output_iso))
         print("=== Repacking hybrid BIOS+EFI ISO with xorriso ===", flush=True)
         run(["xorriso", "-as", "mkisofs"] + boot_flags + ["-o", tmp_out_iso, new_iso_tree])
 
-        print(f"=== Moving final ISO to {OUTPUT_ISO} ===", flush=True)
-        shutil.move(tmp_out_iso, OUTPUT_ISO)
-        os.chown(OUTPUT_ISO, TARGET_UID, TARGET_GID)
-        os.chmod(OUTPUT_ISO, 0o644)
+        os.makedirs(os.path.dirname(output_iso), exist_ok=True)
+        print(f"=== Moving final ISO to {output_iso} ===", flush=True)
+        shutil.move(tmp_out_iso, output_iso)
+        os.chown(output_iso, TARGET_UID, TARGET_GID)
+        os.chmod(output_iso, 0o644)
 
         sha = hashlib.sha256()
-        with open(OUTPUT_ISO, "rb") as fh:
+        with open(output_iso, "rb") as fh:
             for chunk in iter(lambda: fh.read(4 * 1024 * 1024), b""):
                 sha.update(chunk)
-        print(f"=== DONE: {OUTPUT_ISO} ===", flush=True)
-        print(f"SIZE:   {os.path.getsize(OUTPUT_ISO)} bytes", flush=True)
+        print(f"=== DONE: {output_iso} ===", flush=True)
+        print(f"DEB:    {deb_path}", flush=True)
+        print(f"SIZE:   {os.path.getsize(output_iso)} bytes", flush=True)
         print(f"SHA256: {sha.hexdigest()}", flush=True)
     finally:
         umount_list(mounts)

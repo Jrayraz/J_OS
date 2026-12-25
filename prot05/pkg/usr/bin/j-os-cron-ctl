@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Privileged root-crontab helper for J_OS Cron Manager (invoked via pkexec).
+
+Subcommands:
+  read-root   Print root's crontab to stdout (exit 0 even if empty).
+  write-root  Read new root crontab text from stdin and install via `crontab -u root -`.
+"""
+
+import subprocess
+import sys
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: j-os-cron-ctl <read-root|write-root>", file=sys.stderr)
+        return 2
+    sub = sys.argv[1].strip()
+    if sub == "read-root":
+        cp = subprocess.run(["/usr/bin/crontab", "-u", "root", "-l"], capture_output=True, text=True)
+        if cp.returncode == 0:
+            sys.stdout.write(cp.stdout)
+            return 0
+        if "no crontab for" in (cp.stderr or "").lower():
+            return 0
+        sys.stderr.write(cp.stderr or "")
+        return cp.returncode
+    if sub == "write-root":
+        payload = sys.stdin.read()
+        cp = subprocess.run(
+            ["/usr/bin/crontab", "-u", "root", "-"],
+            input=payload, capture_output=True, text=True,
+        )
+        if cp.stdout:
+            sys.stdout.write(cp.stdout)
+        if cp.stderr:
+            sys.stderr.write(cp.stderr)
+        return cp.returncode
+    print(f"Unknown subcommand: {sub}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

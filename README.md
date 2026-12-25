@@ -30,20 +30,36 @@ Custom **Ubuntu 26.04.1 LTS (GNOME Shell 50 / Mutter 18)** desktop environment f
     - **Workspace 3**: Local news
     - **Workspace 4**: 5-tab custom topic news reader (1 tab per topic, keyboard shortcuts `1`–`5`)
 
+### Prot03 / Prot04 / Prot05 Additions (`prot05/jos_prot05.deb` / `j-os-desktop 2.2.11-prot05`)
+- **BASE Workspaces 3 & 4**:
+  - **Workspace 3**: Persistent full-area Microsoft Edge (Suno + Copilot sidebar with safe virtual-keyboard injection) or Chrome, plus optional Ubuntu Dock click-to-focus.
+  - **Workspace 4**: Classic Ubuntu/GNOME desktop (DING) enhanced with **Desktop Application Groups** (strictly isolated to BASE WS4 — pointer-capture left-click open & drag-to-reposition, Desktop-to-Group drag-and-drop, non-destructive `~/Desktop/.hidden` duplicate hiding).
+- **Bottom-Right Clock, Alarm & Calendar Widget**:
+  - Live digital clock + date + 6 navigation chips (**Alarm**, **Timer**, **Countdown**, **Calendar**, **Clock**, **World**).
+  - Custom repeating/one-time Alarms + Countdown completion chimes with automatic **PipeWire background audio muting** and **Disarm / Shut the fux up** ringing popup (`j-os-alarm-alert`).
+  - **Google Calendar Sync** via Google's **Secret iCal URL** (stored in GNOME Keyring) plus optional two-way OAuth 2.0 PKCE.
+- **Bottom-Center 2×3 J_OS Control Center** (preserving exact outer desktop grid geometry):
+  - Row 1: **Memory Manager** (`j-os-memory-manager`), **Network Manager** (`j-os-network-manager` + `j-os-net-ctl` + `j-os-pyserver`), **System Debugger** (`j-os-debugger`).
+  - Row 2: **Systemd Manager** (`j-os-systemd-manager` + `j-os-systemd-ctl`), **Cron Manager** (`j-os-cron-manager` + `j-os-cron-ctl`), **System Update** (`j-os-system-update` + `j-os-update-ctl`).
+- **PULSE News Enhancements**: Direct hometown/local publisher feeds, right-click article context menu (**Open**, **Open With**, **Copy Link**, **Save .PDF of Article…** via background headless Chromium/CDP).
+- **Media-Guarded Live RAM Reclaim & Overview Isolation**: Reclaims cold cgroup v2 RAM from inactive webapps/browsers without freezing processes, automatically skipping any window playing audio/video, and isolates Activities Overview & Alt+Tab to the active J_OS desktop.
+
 ---
 
 ## Repository Structure
 
 | Path | Description |
 |---|---|
-| `J_OS-prot02/` | Latest Prot02 package tree (`pkg/`), `build-deb.sh`, `J_OS-prot02-all.deb`, and minimal fast-layer ISO builder (`bake-prot02-iso.py`). |
-| `j-os-desktop-2.0.7-pulse/` | Isolated `2.0.7` BASE + PULSE `.deb` workspace and helper installers (`install-chrome.sh`, `setup-jos.sh`). |
+| `prot05/` | Latest Prot05 package tree (`pkg/`), `build-prot05.sh`, `jos_prot05.deb` (`2.2.11-prot05`), and `bug_prot05.txt`. |
+| `prot04-beta/` | Prot04 Beta package tree (`prot04-beta.deb` / `2.1.0-beta4`) preserved for history. |
+| `tmp/` | Prot03 package tree (`J_OS-prot03-all.deb` / `2.0.8`) preserved for history. |
+| `J_OS-prot02/` | Prot02 package tree (`J_OS-prot02-all.deb`) and the fast-layer ISO re-baker (`bake-prot02-iso.py`, updated to point to `prot05/jos_prot05.deb`). |
+| `j-os-desktop-2.0.7-pulse/` | Isolated `2.0.7` BASE + PULSE `.deb` workspace and helper installers. |
 | `j-os-desktop-2.0.6-base/` | Intact unmodified extraction of the verified Prot01 `2.0.6` `.deb`. |
-| `JOS_DEBS/` | Ready-to-install `.deb`s (`2.0.6` & `2.0.7`) and Chrome/setup scripts. |
+| `JOS_DEBS/` | Archived `.deb`s (`2.0.6` & `2.0.7`) and Chrome/setup scripts. |
 | `vm/` | QEMU/KVM UEFI OVMF VM launcher (`launch-ubuntu-vm.sh`) and config. |
-| `dev-design (1).md` | Phase 2 specification for Desktop Selection & PULSE News Desktop. |
-| `restore-isos.sh` | Downloads, reassembles, and SHA-256 verifies Prot01, Prot02, and Ubuntu 26.04.1 ISOs. |
-| `j_os_history.db.enc` | AES-256-CBC (PBKDF2) encrypted SQLite archive of J_OS build & development history. |
+| `restore-isos.sh` | Downloads, reassembles, and SHA-256 verifies Prot01/Prot02/Ubuntu ISOs (and supports `--build-latest` to re-bake the newest Prot05 ISO locally). |
+| `j_os_history.db.enc` | AES-256-CBC (PBKDF2) encrypted SQLite archive of J_OS build & development history (unencrypted `.db` files are never committed). |
 | `build-history-db (1).py` | SQLite history database schema & ingestion builder. |
 | `license` | Project license. |
 
@@ -51,25 +67,28 @@ Custom **Ubuntu 26.04.1 LTS (GNOME Shell 50 / Mutter 18)** desktop environment f
 
 ## Quick Start
 
-### Install `J_OS-prot02-all.deb` on Ubuntu 26.04 LTS
+### Install Latest `jos_prot05.deb` on Ubuntu 26.04 LTS
 ```bash
-sudo apt update && sudo apt install -y ./J_OS-prot02/J_OS-prot02-all.deb
+sudo apt update && sudo apt install -y ./prot05/jos_prot05.deb
 j-os-apply-user-config --force
 ```
 *(Log out and back in once if GNOME Shell was already running before installation.)*
 
-### Rebuild `J_OS-prot02-all.deb` from Source
+### Rebuild `jos_prot05.deb` from Source
 ```bash
-./J_OS-prot02/build-deb.sh
+./prot05/build-prot05.sh
 ```
 
-### Download & Restore Bootable ISOs (GitHub Releases)
-Because GitHub caps single release assets at 2 GiB, the 4.2 GB Prot01 and Prot02 ISOs are hosted on [GitHub Releases](https://github.com/Jrayraz/J_OS/releases) in `< 1.8 GB` split parts with `SHA256SUMS.txt`.
+### Restore Base ISO & Rebuild Latest Bootable Prot05 ISO Locally
+Because GitHub caps single release assets at 2 GiB, base ISOs are hosted on [GitHub Releases](https://github.com/Jrayraz/J_OS/releases) in split parts. Instead of uploading a new 4.5 GB ISO on every build, restore the Prot01 base ISO and re-bake with the newest `.deb` (`prot05/jos_prot05.deb`):
 
 ```bash
-./restore-isos.sh            # restores Prot01, Prot02, and official Ubuntu 26.04.1 ISOs
-./restore-isos.sh --prot02   # restores J_OS-prot02/J_OS-prot02-amd64.iso only
-./restore-isos.sh --prot01   # restores J_OS-stable-Prot01-amd64.iso only
+# One-command restore Prot01 base ISO + bake latest prot05/jos_prot05.deb into prot05/J_OS-prot05-amd64.iso
+./restore-isos.sh --build-latest
+
+# Or run the two steps manually:
+./restore-isos.sh --prot01
+sudo python3 ./J_OS-prot02/bake-prot02-iso.py
 ```
 
 ### Spin Up a Test VM (QEMU/KVM + OVMF)

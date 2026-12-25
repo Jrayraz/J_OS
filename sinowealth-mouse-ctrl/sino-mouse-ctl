@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""Command-line controller for Sinowealth 258a:1007 Gaming Mouse (T7 / BY-8801)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from sinowealth_t7 import (
+    BUTTON_SLOT_LABELS,
+    DPI_VALUES,
+    FACTORY_BACKUP_PATH,
+    LED_EFFECT_BREATH,
+    LED_EFFECT_NAMES,
+    LED_EFFECT_NEON,
+    LED_EFFECT_STEADY,
+    LED_TRANSITION_BLINK,
+    LED_TRANSITION_NAMES,
+    LED_TRANSITION_NONE,
+    LED_TRANSITION_STEADY,
+    MACRO_CODE_NAMES,
+    MOUSE_BUTTON_ALIASES,
+    NAME_TO_HID_KEY,
+    POLLING_RATES,
+    ButtonBinding,
+    MacroStep,
+    MouseState,
+    OnboardMacro,
+    SinowealthT7Mouse,
+    format_hex_color,
+    parse_hex_color,
+    parse_hotkey_string,
+)
+
+
+def print_status(mouse: SinowealthT7Mouse, state: MouseState, as_json: bool = False) -> None:
+    if as_json:
+        out = {
+            "device": mouse.path,
+            "polling_rate_hz": state.polling_rate,
+            "active_dpi_stage": state.active_dpi_stage,
+            "dpi_stages": [
+                {
+                    "stage": i + 1,
+                    "enabled": s.enabled,
+                    "dpi": s.dpi,
+                    "color": format_hex_color(s.color),
+                }
+                for i, s in enumerate(state.dpi_stages)
+            ],
+            "led": {
+                "effect": "off" if (state.led.effect == LED_EFFECT_STEADY and state.led.steady_brightness == 0) else LED_EFFECT_NAMES[state.led.effect],
+                "steady_brightness": state.led.steady_brightness,
+                "breath_speed_s": state.led.breath_speed,
+                "neon_speed_s": state.led.neon_speed,
+                "transition": LED_TRANSITION_NAMES[state.led.transition],
+                "blink_frequency": state.led.blink_frequency,
+                "blink_times": state.led.blink_times,
+                "steady_time_s": state.led.steady_time,
+                "neon_palette": [format_hex_color(c) for c in state.led.neon_palette],
+            },
+            "active_profile": state.active_profile,
+            "profiles": {
+                str(p): [
+                    {"slot": b.slot, "description": b.describe(), "raw": b.raw.hex()}
+                    for b in state.profiles[p]
+                ]
+                for p in (1, 2, 3)
+            },
+            "macros": {
+                str(mid): [
+                    {"code": s.code, "label": s.label(), "hold_ms": s.hold_ms, "delay_ms": s.delay_ms}
+                    for s in m.steps
+                ]
+                for mid, m in state.macros.items()
+            },
+        }
+        print(json.dumps(out, indent=2))
+        return
+
+    print(f"Device:         {mouse.path} (Sinowealth 258a:1007)")
+    print(f"Polling Rate:   {state.polling_rate} Hz")
+    print(f"Active Profile: Profile {state.active_profile}")
+    print(f"Active DPI:     Stage {state.active_dpi_stage} ({state.dpi_stages[state.active_dpi_stage - 1].dpi} DPI)")
+    print("\nDPI Stages:")
+    for i, s in enumerate(state.dpi_stages, start=1):
+        mark = "*" if i == state.active_dpi_stage else " "
+        en = "ON " if s.enabled else "OFF"
+        print(f"  {mark} Stage {i}: [{en}] {s.dpi:4d} DPI   Color {format_hex_color(s.color)}")
+
+    led = state.led
+    eff_name = "off" if (led.effect == LED_EFFECT_STEADY and led.steady_brightness == 0) else LED_EFFECT_NAMES[led.effect]
+    print(f"\nLED Lighting:")
+    print(f"  Effect:       {eff_name}")
+    if led.effect == LED_EFFECT_STEADY:
+        print(f"  Brightness:   {led.steady_brightness}/10")
+    elif led.effect == LED_EFFECT_BREATH:
+        print(f"  Breath Speed: {led.breath_speed}s")
+    elif led.effect == LED_EFFECT_NEON:
+        print(f"  Neon Speed:   {led.neon_speed:.1f}s")
+    print(f"  DPI Feedback: {LED_TRANSITION_NAMES[led.transition]}", end="")
+    if led.transition == LED_TRANSITION_BLINK:
+        print(f" (freq={led.blink_frequency}, times={led.blink_times})")
+    elif led.transition == LED_TRANSITION_STEADY:
+        print(f" (duration={led.steady_time:.1f}s)")
+    else:
+        print()
+    print("  Neon Palette: " + " ".join(format_hex_color(c) for c in led.neon_palette))
+
+    for p in (1, 2, 3):
+        star = " (ACTIVE)" if p == state.active_profile else ""
+        print(f"\nProfile {p}{star} Buttons:")
+        for b in state.profiles[p]:
+            print(f"  [{b.slot:2d}] {BUTTON_SLOT_LABELS[b.slot]:32s} -> {b.describe()}")
+
+    print("\nOnboard Macros:")
+    if not state.macros:
+        print("  (none)")
+    for mid, m in sorted(state.macros.items()):
+        seq = " -> ".join(s.label() for s in m.steps)
+        print(f"  Macro #{mid}: {seq}")
+
+
+def parse_macro_steps(spec: str) -> list[MacroStep]:
+    """Parse steps like 'Q:15:20, E:100:5, MouseLeft:10:10'."""
+    mouse_aliases = {
+        "mouseleft": 0xF0, "mleft": 0xF0, "lclick": 0xF0, "leftclick": 0xF0,
+        "mouseright": 0xF1, "mright": 0xF1, "rclick": 0xF1, "rightclick": 0xF1,
+        "mousemiddle": 0xF2, "mmiddle": 0xF2, "mclick": 0xF2,
+        "mouseback": 0xF3, "mback": 0xF3,
+        "mouseforward": 0xF4, "mforward": 0xF4,
+    }
+    steps: list[MacroStep] = []
+    for raw_item in spec.split(","):
+        item = raw_item.strip()
+        if not item:
+            continue
+        parts = [p.strip() for p in item.split(":")]
+        tok = parts[0].lower().replace(" ", "")
+        if tok in mouse_aliases:
+            code = mouse_aliases[tok]
+        elif tok in NAME_TO_HID_KEY:
+            code = NAME_TO_HID_KEY[tok]
+        elif tok.startswith("0x"):
+            code = int(tok, 16) & 0xFF
+        else:
+            raise ValueError(f"Unknown macro key/button: {parts[0]!r}")
+        hold = int(parts[1]) if len(parts) >= 2 else 15
+        delay = int(parts[2]) if len(parts) >= 3 else 20
+        steps.append(MacroStep(code=code, hold_ms=hold, delay_ms=delay))
+    if not steps:
+        raise ValueError("Macro must contain at least one step")
+    return steps
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="sino-mouse-ctl",
+        description="CLI controller for Sinowealth 258a:1007 Gaming Mouse (DPI, RGB, Profiles, Hotkeys, Macros)",
+    )
+    parser.add_argument("--device", help="Explicit /dev/hidrawX path (auto-detected if omitted)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_st = sub.add_parser("status", help="Read and display full mouse state")
+    p_st.add_argument("--json", action="store_true", help="Output machine-readable JSON")
+
+    p_poll = sub.add_parser("polling", help="Set USB polling rate (Hz)")
+    p_poll.add_argument("rate", type=int, choices=POLLING_RATES)
+
+    p_prof = sub.add_parser("profile", help="Switch active onboard profile (1-3)")
+    p_prof.add_argument("profile", type=int, choices=[1, 2, 3])
+
+    p_dpi = sub.add_parser("dpi", help="Configure a DPI stage (1-5)")
+    p_dpi.add_argument("--stage", type=int, required=True, choices=[1, 2, 3, 4, 5])
+    p_dpi.add_argument("--value", type=int, choices=DPI_VALUES[1:], help="DPI value")
+    p_dpi.add_argument("--color", help="Hex RGB color for this DPI stage (e.g. #FF0088)")
+    en_grp = p_dpi.add_mutually_exclusive_group()
+    en_grp.add_argument("--enable", action="store_true")
+    en_grp.add_argument("--disable", action="store_true")
+    p_dpi.add_argument("--active", action="store_true", help="Make this stage active")
+
+    p_led = sub.add_parser("led", help="Configure LED effect, speed, brightness, and DPI feedback")
+    p_led.add_argument("--effect", choices=["off", "steady", "breath", "neon"])
+    p_led.add_argument("--brightness", type=int, help="Steady brightness 0-10")
+    p_led.add_argument("--breath-speed", type=int, help="Breathing speed 4-8 seconds")
+    p_led.add_argument("--neon-speed", type=float, help="Neon cycle speed 0.5-7.5 seconds")
+    p_led.add_argument("--transition", choices=["none", "blink", "steady"], help="DPI change feedback")
+    p_led.add_argument("--blink-freq", type=int, help="Blink frequency 1-10")
+    p_led.add_argument("--blink-times", type=int, help="Blink count 1-10")
+    p_led.add_argument("--steady-time", type=float, help="Steady flash duration 0.5-5.0s")
+    p_led.add_argument("--color", help="Set active DPI stage color (#RRGGBB) — immediate color in Steady mode")
+
+    p_neon = sub.add_parser("neon-color", help="Set one of the 7 Neon palette colors")
+    p_neon.add_argument("--slot", type=int, required=True, choices=range(1, 8))
+    p_neon.add_argument("--color", required=True, help="Hex RGB color (#RRGGBB)")
+
+    p_btn = sub.add_parser("button", help="Remap a mouse button slot in a profile")
+    p_btn.add_argument("--profile", type=int, choices=[1, 2, 3], help="Target profile (default: active)")
+    p_btn.add_argument("--slot", type=int, required=True, choices=range(1, 11))
+    act = p_btn.add_mutually_exclusive_group(required=True)
+    act.add_argument("--mouse", choices=list(MOUSE_BUTTON_ALIASES.keys()), help="Standard mouse button")
+    act.add_argument("--key", help="Keyboard key or hotkey combo (e.g. 'Ctrl+C', 'Alt+Tab', 'F5')")
+    act.add_argument("--macro", type=int, help="Onboard macro ID (1..9)")
+    act.add_argument("--special", choices=["dpi", "mode", "fn1", "fn2"], help="Hardware function")
+    act.add_argument("--disable", action="store_true", help="Disable this button")
+    act.add_argument("--raw", help="Raw 4 bytes hex (e.g. 64,00,09,00)")
+    p_btn.add_argument("--macro-mode", type=int, default=1, choices=[1, 2, 3])
+    p_btn.add_argument("--macro-repeat", type=int, default=0)
+    p_btn.add_argument("--force", action="store_true", help="Bypass Left Click safety check")
+
+    p_mac = sub.add_parser("macro", help="Manage onboard hardware macros")
+    mac_sub = p_mac.add_subparsers(dest="macro_cmd", required=True)
+    mac_sub.add_parser("list", help="List onboard macros")
+    p_mset = mac_sub.add_parser("set", help="Write an onboard macro")
+    p_mset.add_argument("id", type=int, choices=range(1, 10))
+    p_mset.add_argument("steps", help="Comma-separated steps: Key[:hold_ms[:delay_ms]], e.g. 'Q:15:20,E:20:10,MouseLeft:15:10'")
+    p_mclr = mac_sub.add_parser("clear", help="Delete an onboard macro")
+    p_mclr.add_argument("id", type=int, choices=range(1, 10))
+
+    p_bak = sub.add_parser("backup", help="Save current mouse EEPROM snapshot to JSON")
+    p_bak.add_argument("file", type=Path)
+
+    p_res = sub.add_parser("restore", help="Restore mouse EEPROM from a JSON snapshot")
+    p_res.add_argument("file", type=Path)
+
+    sub.add_parser("restore-factory", help="Restore the original untouched factory backup")
+
+    args = parser.parse_args()
+    mouse = SinowealthT7Mouse(args.device)
+    state = mouse.read_state()
+
+    if args.cmd == "status":
+        print_status(mouse, state, as_json=args.json)
+        return 0
+
+    if args.cmd == "polling":
+        state.polling_rate = args.rate
+        mouse.write_state(state, write_config=True, write_buttons=False)
+        print(f"Polling rate set to {args.rate} Hz.")
+        return 0
+
+    if args.cmd == "profile":
+        state.active_profile = args.profile
+        mouse.write_state(state, write_config=False, write_buttons=True, allow_no_left_click=True)
+        print(f"Switched active profile to Profile {args.profile}.")
+        return 0
+
+    if args.cmd == "dpi":
+        st = state.dpi_stages[args.stage - 1]
+        if args.value is not None:
+            st.dpi = args.value
+        if args.color:
+            st.color = parse_hex_color(args.color)
+        if args.enable:
+            st.enabled = True
+        if args.disable:
+            st.enabled = False
+        if args.active:
+            st.enabled = True
+            state.active_dpi_stage = args.stage
+        mouse.write_state(state, write_config=True, write_buttons=False)
+        print(f"Updated DPI Stage {args.stage}: enabled={st.enabled}, dpi={st.dpi}, color={format_hex_color(st.color)}")
+        return 0
+
+    if args.cmd == "led":
+        if args.effect == "off":
+            state.led.effect = LED_EFFECT_STEADY
+            state.led.steady_brightness = 0
+        elif args.effect == "steady":
+            state.led.effect = LED_EFFECT_STEADY
+            if state.led.steady_brightness == 0 and args.brightness is None:
+                state.led.steady_brightness = 10
+        elif args.effect == "breath":
+            state.led.effect = LED_EFFECT_BREATH
+        elif args.effect == "neon":
+            state.led.effect = LED_EFFECT_NEON
+
+        if args.brightness is not None:
+            state.led.steady_brightness = max(0, min(10, args.brightness))
+        if args.breath_speed is not None:
+            state.led.breath_speed = max(4, min(8, args.breath_speed))
+        if args.neon_speed is not None:
+            state.led.neon_speed = max(0.5, min(7.5, args.neon_speed))
+        if args.transition is not None:
+            state.led.transition = {"none": LED_TRANSITION_NONE, "blink": LED_TRANSITION_BLINK, "steady": LED_TRANSITION_STEADY}[args.transition]
+        if args.blink_freq is not None:
+            state.led.blink_frequency = max(1, min(10, args.blink_freq))
+        if args.blink_times is not None:
+            state.led.blink_times = max(1, min(10, args.blink_times))
+        if args.steady_time is not None:
+            state.led.steady_time = max(0.5, min(5.0, args.steady_time))
+        if args.color:
+            rgb = parse_hex_color(args.color)
+            state.dpi_stages[state.active_dpi_stage - 1].color = rgb
+
+        mouse.write_state(state, write_config=True, write_buttons=False)
+        print("LED settings applied.")
+        return 0
+
+    if args.cmd == "neon-color":
+        state.led.neon_palette[args.slot - 1] = parse_hex_color(args.color)
+        mouse.write_state(state, write_config=True, write_buttons=False)
+        print(f"Neon palette slot {args.slot} set to {args.color.upper()}.")
+        return 0
+
+    if args.cmd == "button":
+        prof = args.profile or state.active_profile
+        slot = args.slot
+        if args.mouse:
+            binding = ButtonBinding.make_mouse(slot, MOUSE_BUTTON_ALIASES[args.mouse])
+        elif args.key:
+            mods, usage = parse_hotkey_string(args.key)
+            binding = ButtonBinding.make_key(slot, mods, usage)
+        elif args.macro is not None:
+            binding = ButtonBinding.make_macro(slot, args.macro, args.macro_mode, args.macro_repeat)
+        elif args.special == "dpi":
+            binding = ButtonBinding.make_dpi_switch(slot)
+        elif args.special == "mode":
+            binding = ButtonBinding.make_mode_switch(slot)
+        elif args.special == "fn1":
+            binding = ButtonBinding.make_hw_fn1(slot)
+        elif args.special == "fn2":
+            binding = ButtonBinding.make_hw_fn2(slot)
+        elif args.disable:
+            binding = ButtonBinding.make_disabled(slot)
+        else:
+            raw_b = bytes(int(x.strip(), 16) for x in args.raw.replace(" ", ",").split(",") if x.strip())
+            binding = ButtonBinding.make_raw(slot, raw_b)
+
+        state.profiles[prof][slot - 1] = binding
+        mouse.write_state(state, write_config=False, write_buttons=True, allow_no_left_click=args.force)
+        print(f"Profile {prof} Slot {slot} -> {binding.describe()}")
+        return 0
+
+    if args.cmd == "macro":
+        if args.macro_cmd == "list":
+            if not state.macros:
+                print("No onboard macros stored.")
+            for mid, m in sorted(state.macros.items()):
+                print(f"Macro #{mid}: " + " -> ".join(s.label() for s in m.steps))
+            return 0
+        if args.macro_cmd == "set":
+            steps = parse_macro_steps(args.steps)
+            state.macros[args.id] = OnboardMacro(macro_id=args.id, steps=steps)
+            mouse.write_state(state, write_config=False, write_buttons=True, allow_no_left_click=True)
+            print(f"Saved Macro #{args.id} ({len(steps)} steps) to mouse onboard memory.")
+            return 0
+        if args.macro_cmd == "clear":
+            state.macros.pop(args.id, None)
+            mouse.write_state(state, write_config=False, write_buttons=True, allow_no_left_click=True)
+            print(f"Cleared Macro #{args.id}.")
+            return 0
+
+    if args.cmd == "backup":
+        args.file.write_text(json.dumps(state.to_backup_dict(), indent=2))
+        print(f"Saved backup to {args.file}")
+        return 0
+
+    if args.cmd == "restore":
+        mouse.restore_from_file(args.file)
+        print(f"Restored mouse from {args.file}")
+        return 0
+
+    if args.cmd == "restore-factory":
+        if not FACTORY_BACKUP_PATH.exists():
+            print(f"Factory backup not found at {FACTORY_BACKUP_PATH}", file=sys.stderr)
+            return 1
+        mouse.restore_from_file(FACTORY_BACKUP_PATH)
+        print(f"Restored factory backup from {FACTORY_BACKUP_PATH}")
+        return 0
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)

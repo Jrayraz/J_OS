@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if command -v glib-compile-schemas >/dev/null 2>&1; then
+    glib-compile-schemas /usr/share/glib-2.0/schemas || true
+fi
+
+# Compile /etc/dconf/db/jos FIRST, and ONLY wire up /etc/dconf/profile/user once
+# the compiled database exists and is non-empty.
+if command -v dconf >/dev/null 2>&1; then
+    dconf update || true
+fi
+
+if [[ -s /etc/dconf/db/jos ]]; then
+    mkdir -p /etc/dconf/profile
+    PROFILE="/etc/dconf/profile/user"
+    if [[ ! -f "$PROFILE" ]]; then
+        cat > "$PROFILE" <<'PROF'
+user-db:user
+system-db:jos
+system-db:ibus
+PROF
+        chmod 0644 "$PROFILE"
+    elif ! grep -Fxq "system-db:jos" "$PROFILE"; then
+        # Insert system-db:jos right after user-db:user if present, else append
+        tmp_prof="$(mktemp /etc/dconf/profile/.user.jos.XXXXXX)"
+        if grep -Fxq "user-db:user" "$PROFILE"; then
+            awk '{ print; if ($0 == "user-db:user") print "system-db:jos" }' "$PROFILE" > "$tmp_prof"
+        else
+            cat "$PROFILE" > "$tmp_prof"
+            echo "system-db:jos" >> "$tmp_prof"
+        fi
+        chmod 0644 "$tmp_prof"
+        mv "$tmp_prof" "$PROFILE"
+    fi
+    if command -v dconf >/dev/null 2>&1; then
+        dconf update || true
+    fi
+fi
+
+# NOTE: Never invoke `su -` / PAM inside dpkg maintainer scripts.
+# New logins activate J_OS automatically via /etc/dconf/db/jos + XDG autostart.
+echo "J_OS Desktop installed cleanly (schemas + system dconf defaults updated)."
+if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
+    echo "To activate in your current desktop session right now (without logging out), run as $SUDO_USER:"
+    echo "  j-os-apply-user-config --force"
+fi

@@ -1,7 +1,15 @@
 # Excluded from public Git repo (local files remain untouched)
+# NEVER commit unencrypted SQLite databases or DB backups — push j_os_history.db.enc only!
 *.db
 *.db-wal
 *.db-shm
+*.db.pre-update-*
+*.db.bak*
+*.db.tmp*
+backups/
+prot05/backups/
+prot04-beta/backups/
+!j_os_history.db.enc
 
 # Multi-GB ISOs (>100 MB GitHub limit) are hosted via GitHub Releases
 # Run ./restore-isos.sh to download, reassemble, and SHA-256 verify them.

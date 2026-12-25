@@ -1,0 +1,17 @@
+Package: j-os-desktop
+Version: 2.0.8
+Section: gnome
+Priority: optional
+Architecture: all
+Maintainer: Jonathan <jonathan@j-os.local>
+Depends: gnome-shell (>= 50), python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-vte-3.91, libglib2.0-bin, dconf-cli, desktop-file-utils
+Recommends: gnome-shell-extension-ubuntu-dock, python3-gi-cairo
+Description: J_OS Desktop GNOME Shell 50 Environment (BASE + PULSE + prot03)
+ Custom Ubuntu GNOME Shell 50 desktop surface featuring NOW PLAYING with seek
+ and volume controls, NODE log + terminal, numbered clipboard, scratch notes,
+ always-on-top bottom-left Desktop Selection switcher (BASE / PULSE / 3 / 4),
+ dynamic BASE Workspace 1/2 webapp onboarding, optional prot03 BASE Workspace 3
+ dedicated Google Chrome & Workspace 4 classic Ubuntu desktop with Dock Chrome
+ focus routing, PULSE News Desktop (ZIP-resolved Country/State/Local news on
+ WS1-3 + 5-topic tabs on WS4), hidden dock icons, live theme & snapshot
+ management, PIN-locked lock-screen widgets, and system-wide dconf defaults.

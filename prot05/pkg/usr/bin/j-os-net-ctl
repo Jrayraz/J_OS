@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""J_OS on-demand privileged network & firewall control helper (invoked via pkexec).
+
+All rules created by J_OS live in a dedicated, reversible nftables table
+`inet jos_netctl` (or explicit UFW port rules), never clobbering unrelated
+system firewall rules. No background privileged daemon is installed or enabled.
+
+Subcommands:
+  status
+  block-cgroup <rel_cgroup_path>
+  unblock-cgroup <rel_cgroup_path>
+  limit-cgroup <rel_cgroup_path> <up_kbps> <down_kbps>
+  clear-cgroup <rel_cgroup_path>
+  flush-all
+  open-port <port> <tcp|udp|both> [any|lan|local]
+  close-port <port> <tcp|udp|both>
+  firewall-status
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+
+NFT_TABLE = 'jos_netctl'
+CGROUP_PATH_RE = re.compile(r'^[a-zA-Z0-9._/@:\\-]+$')
+
+
+def run(cmd, check=False):
+    return subprocess.run(cmd, capture_output=True, text=True, check=check)
+
+
+def validate_rel_cgroup(raw: str) -> str:
+    rel = raw.strip().lstrip('/')
+    if not rel or '..' in rel or not CGROUP_PATH_RE.fullmatch(rel):
+        raise ValueError(f'Invalid cgroup path: {raw}')
+    full = os.path.realpath(os.path.join('/sys/fs/cgroup', rel))
+    if not full.startswith('/sys/fs/cgroup/') or not os.path.isdir(full):
+        raise ValueError(f'Cgroup directory does not exist: {rel}')
+    base = os.path.basename(full)
+    if not base.endswith('.scope') and not base.endswith('.service'):
+        raise ValueError(f'Refusing to apply rule to non-leaf slice: {rel}')
+    return full[len('/sys/fs/cgroup/'):]
+
+
+def cgroup_level(rel_cg: str) -> int:
+    return len([p for p in rel_cg.split('/') if p])
+
+
+def ensure_nft_table():
+    script = f"""
+table inet {NFT_TABLE} {{
+    chain output {{
+        type filter hook output priority 0; policy accept;
+    }}
+    chain input {{
+        type filter hook input priority 0; policy accept;
+    }}
+}}
+"""
+    p = subprocess.run(['nft', '-f', '-'], input=script, text=True, capture_output=True)
+    if p.returncode != 0:
+        raise RuntimeError(p.stderr.strip() or 'Failed to initialize nftables jos_netctl table')
+
+
+def delete_rules_with_comment(comment: str):
+    res = run(['nft', '-a', 'list', 'table', 'inet', NFT_TABLE])
+    if res.returncode != 0:
+        return
+    cur_chain = None
+    for line in res.stdout.splitlines():
+        s = line.strip()
+        m_ch = re.match(r'^chain\s+(\S+)\s+\{', s)
+        if m_ch:
+            cur_chain = m_ch.group(1)
+            continue
+        if cur_chain and f'comment "{comment}"' in s:
+            m_h = re.search(r'#\s+handle\s+(\d+)', s)
+            if m_h:
+                run(['nft', 'delete', 'rule', 'inet', NFT_TABLE, cur_chain, 'handle', m_h.group(1)])
+
+
+def _nft_quote(val: str) -> str:
+    """Safely escape backslashes and double quotes inside an nft double-quoted string."""
+    escaped = str(val).replace('\\', '\\\\').replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def cmd_block_cgroup(rel_raw: str) -> int:
+    rel = validate_rel_cgroup(rel_raw)
+    lvl = cgroup_level(rel)
+    ensure_nft_table()
+    comment = f'jos-block:{rel}'
+    delete_rules_with_comment(comment)
+    for chain in ('output', 'input'):
+        r = run([
+            'nft', 'add', 'rule', 'inet', NFT_TABLE, chain,
+            'socket', 'cgroupv2', 'level', str(lvl), _nft_quote(rel),
+            'drop', 'comment', _nft_quote(comment),
+        ])
+        if r.returncode != 0:
+            print(r.stderr.strip(), file=sys.stderr)
+            return 1
+    print(json.dumps({'ok': True, 'action': 'blocked', 'cgroup': rel}))
+    return 0
+
+
+def cmd_unblock_cgroup(rel_raw: str) -> int:
+    rel = rel_raw.strip().lstrip('/')
+    delete_rules_with_comment(f'jos-block:{rel}')
+    print(json.dumps({'ok': True, 'action': 'unblocked', 'cgroup': rel}))
+    return 0
+
+
+def cmd_limit_cgroup(rel_raw: str, up_kbps: int, down_kbps: int) -> int:
+    rel = validate_rel_cgroup(rel_raw)
+    lvl = cgroup_level(rel)
+    ensure_nft_table()
+    comment = f'jos-limit:{rel}'
+    delete_rules_with_comment(comment)
+    if up_kbps > 0:
+        r = run([
+            'nft', 'add', 'rule', 'inet', NFT_TABLE, 'output',
+            'socket', 'cgroupv2', 'level', str(lvl), _nft_quote(rel),
+            'limit', 'rate', 'over', str(up_kbps), 'kbytes/second',
+            'drop', 'comment', _nft_quote(comment),
+        ])
+        if r.returncode != 0:
+            print(r.stderr.strip(), file=sys.stderr)
+            return 1
+    if down_kbps > 0:
+        r = run([
+            'nft', 'add', 'rule', 'inet', NFT_TABLE, 'input',
+            'socket', 'cgroupv2', 'level', str(lvl), _nft_quote(rel),
+            'limit', 'rate', 'over', str(down_kbps), 'kbytes/second',
+            'drop', 'comment', _nft_quote(comment),
+        ])
+        if r.returncode != 0:
+            print(r.stderr.strip(), file=sys.stderr)
+            return 1
+    print(json.dumps({'ok': True, 'action': 'limited', 'cgroup': rel, 'up_kbps': up_kbps, 'down_kbps': down_kbps}))
+    return 0
+
+
+def cmd_clear_cgroup(rel_raw: str) -> int:
+    rel = rel_raw.strip().lstrip('/')
+    delete_rules_with_comment(f'jos-block:{rel}')
+    delete_rules_with_comment(f'jos-limit:{rel}')
+    print(json.dumps({'ok': True, 'action': 'cleared', 'cgroup': rel}))
+    return 0
+
+
+def cmd_flush_all() -> int:
+    run(['nft', 'delete', 'table', 'inet', NFT_TABLE])
+    print(json.dumps({'ok': True, 'action': 'flushed'}))
+    return 0
+
+
+def cmd_status() -> int:
+    res = run(['nft', '-a', 'list', 'table', 'inet', NFT_TABLE])
+    rules = res.stdout if res.returncode == 0 else ''
+    print(json.dumps({'ok': True, 'rules': rules}))
+    return 0
+
+
+def _validate_port(port_s: str, proto: str):
+    port = int(port_s)
+    if not (1 <= port <= 65535):
+        raise ValueError('Port must be between 1 and 65535')
+    proto = proto.lower()
+    if proto not in ('tcp', 'udp', 'both'):
+        raise ValueError('Protocol must be tcp, udp, or both')
+    return port, proto
+
+
+def cmd_open_port(port_s: str, proto: str, scope: str = 'any') -> int:
+    port, proto = _validate_port(port_s, proto)
+    protos = ['tcp', 'udp'] if proto == 'both' else [proto]
+    scope = scope.lower()
+    out_lines = []
+    for p in protos:
+        if scope == 'local':
+            cmd = ['ufw', 'allow', 'in', 'on', 'lo', 'to', 'any', 'port', str(port), 'proto', p]
+        elif scope == 'lan':
+            cmd = ['ufw', 'allow', 'from', '192.168.0.0/16', 'to', 'any', 'port', str(port), 'proto', p]
+        else:
+            cmd = ['ufw', 'allow', f'{port}/{p}']
+        r = run(cmd)
+        if r.returncode != 0:
+            print(r.stderr.strip() or r.stdout.strip(), file=sys.stderr)
+            return 1
+        out_lines.append(r.stdout.strip())
+    print(json.dumps({'ok': True, 'port': port, 'proto': proto, 'scope': scope, 'output': '\n'.join(out_lines)}))
+    return 0
+
+
+def cmd_close_port(port_s: str, proto: str) -> int:
+    port, proto = _validate_port(port_s, proto)
+    protos = ['tcp', 'udp'] if proto == 'both' else [proto]
+    out_lines = []
+    for p in protos:
+        # Delete any matching allow rules (any / LAN / local) non-interactively, then add explicit deny
+        r1 = run(['ufw', '--force', 'delete', 'allow', f'{port}/{p}'])
+        r2 = run(['ufw', '--force', 'delete', 'allow', 'from', '192.168.0.0/16', 'to', 'any', 'port', str(port), 'proto', p])
+        r2b = run(['ufw', '--force', 'delete', 'allow', 'in', 'on', 'lo', 'to', 'any', 'port', str(port), 'proto', p])
+        r3 = run(['ufw', 'deny', f'{port}/{p}'])
+        if r3.returncode != 0:
+            print((r3.stderr or r3.stdout or f'Failed to deny port {port}/{p}').strip(), file=sys.stderr)
+            return 1
+        out_lines.append((r1.stdout or r2.stdout or r2b.stdout or r3.stdout).strip())
+    print(json.dumps({'ok': True, 'port': port, 'proto': proto, 'output': '\n'.join(x for x in out_lines if x)}))
+    return 0
+
+
+def cmd_firewall_status() -> int:
+    ufw = run(['ufw', 'status', 'numbered'])
+    nft = run(['nft', '-a', 'list', 'table', 'inet', NFT_TABLE])
+    print(json.dumps({
+        'ok': True,
+        'ufw': ufw.stdout if ufw.returncode == 0 else ufw.stderr,
+        'jos_nft': nft.stdout if nft.returncode == 0 else '(no active J_OS cgroup rules)',
+    }))
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print('Usage: j-os-net-ctl <status|block-cgroup|unblock-cgroup|limit-cgroup|clear-cgroup|flush-all|open-port|close-port|firewall-status> ...', file=sys.stderr)
+        return 2
+    cmd = sys.argv[1]
+    try:
+        if cmd == 'status':
+            return cmd_status()
+        if cmd == 'firewall-status':
+            return cmd_firewall_status()
+        if cmd == 'flush-all':
+            return cmd_flush_all()
+        if cmd == 'block-cgroup' and len(sys.argv) >= 3:
+            return cmd_block_cgroup(sys.argv[2])
+        if cmd == 'unblock-cgroup' and len(sys.argv) >= 3:
+            return cmd_unblock_cgroup(sys.argv[2])
+        if cmd == 'limit-cgroup' and len(sys.argv) >= 5:
+            return cmd_limit_cgroup(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+        if cmd == 'clear-cgroup' and len(sys.argv) >= 3:
+            return cmd_clear_cgroup(sys.argv[2])
+        if cmd == 'open-port' and len(sys.argv) >= 4:
+            return cmd_open_port(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) >= 5 else 'any')
+        if cmd == 'close-port' and len(sys.argv) >= 4:
+            return cmd_close_port(sys.argv[2], sys.argv[3])
+    except Exception as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

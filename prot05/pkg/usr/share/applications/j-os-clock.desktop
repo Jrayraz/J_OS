@@ -1,0 +1,34 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Clock & Calendar
+Comment=Alarm clock, digital clock, stopwatch timer, countdown, local & Google Calendar, and world clock
+Exec=/usr/bin/j-os-clock --tab clock
+Icon=org.gnome.clocks
+Terminal=false
+Categories=Utility;Clock;Calendar;
+StartupWMClass=org.jos.ClockCalendar
+Actions=Alarm;Timer;Countdown;Calendar;WorldClock;GoogleSync;
+
+[Desktop Action Alarm]
+Name=Open Alarm Clock
+Exec=/usr/bin/j-os-clock --tab alarm
+
+[Desktop Action Timer]
+Name=Open Timer
+Exec=/usr/bin/j-os-clock --tab timer
+
+[Desktop Action Countdown]
+Name=Open Countdown
+Exec=/usr/bin/j-os-clock --tab countdown
+
+[Desktop Action Calendar]
+Name=Open Calendar
+Exec=/usr/bin/j-os-clock --tab calendar
+
+[Desktop Action WorldClock]
+Name=Open World Clock
+Exec=/usr/bin/j-os-clock --tab world
+
+[Desktop Action GoogleSync]
+Name=Google Calendar Sync
+Exec=/usr/bin/j-os-clock --tab gcal

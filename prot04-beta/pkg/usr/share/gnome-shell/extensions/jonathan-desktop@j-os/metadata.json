@@ -1,0 +1,11 @@
+{
+  "uuid": "jonathan-desktop@j-os",
+  "name": "Jonathan Desktop",
+  "description": "J_OS prot04-beta desktop surface: cards, background desktop switcher, Control Center (Memory/Network/Debugger), Clock & Calendar + Google Sync, and machine vitals.",
+  "shell-version": ["50"],
+  "session-modes": ["user", "unlock-dialog"],
+  "settings-schema": "org.gnome.shell.extensions.jonathan-desktop",
+  "version": 4,
+  "version-name": "2.1.0-beta4",
+  "url": "https://local.invalid/j-os"
+}

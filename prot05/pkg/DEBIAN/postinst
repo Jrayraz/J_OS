@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# NOTE: Debian's libglib2.0-0t64 dpkg trigger automatically compiles
+# /usr/share/glib-2.0/schemas once after unpack. Only compile manually if missing
+# so we never rewrite mmap'd gschemas.compiled twice during a live GNOME session.
+if [[ ! -s /usr/share/glib-2.0/schemas/gschemas.compiled ]] && command -v glib-compile-schemas >/dev/null 2>&1; then
+    glib-compile-schemas /usr/share/glib-2.0/schemas || true
+fi
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+fi
+
+# Avoid triggering unnecessary `dconf update` D-Bus reload storms while a live
+# Wayland GNOME session is running: compile /etc/dconf/db/jos.d to a temp file
+# offline (`dconf compile` emits zero D-Bus signals) and ONLY invoke `dconf update`
+# ONCE if /etc/dconf/db/jos is missing or actually changed.
+if command -v dconf >/dev/null 2>&1 && [[ -d /etc/dconf/db/jos.d ]]; then
+    need_dconf_update=0
+    tmp_db="$(mktemp /tmp/.jos-dconf-check.XXXXXX)"
+    trap 'rm -f "$tmp_db"' EXIT
+    if dconf compile "$tmp_db" /etc/dconf/db/jos.d 2>/dev/null; then
+        if [[ ! -s /etc/dconf/db/jos ]] || ! cmp -s "$tmp_db" /etc/dconf/db/jos; then
+            need_dconf_update=1
+        fi
+    else
+        need_dconf_update=1
+    fi
+    rm -f "$tmp_db"
+    trap - EXIT
+
+    if [[ "$need_dconf_update" -eq 1 ]]; then
+        dconf update || true
+    fi
+fi
+
+if [[ -s /etc/dconf/db/jos ]]; then
+    mkdir -p /etc/dconf/profile
+    PROFILE="/etc/dconf/profile/user"
+    if [[ ! -f "$PROFILE" ]]; then
+        cat > "$PROFILE" <<'PROF'
+user-db:user
+system-db:jos
+system-db:ibus
+PROF
+        chmod 0644 "$PROFILE"
+    elif ! grep -Fxq "system-db:jos" "$PROFILE"; then
+        tmp_prof="$(mktemp /etc/dconf/profile/.user.jos.XXXXXX)"
+        if grep -Fxq "user-db:user" "$PROFILE"; then
+            awk '{ print; if ($0 == "user-db:user") print "system-db:jos" }' "$PROFILE" > "$tmp_prof"
+        else
+            cat "$PROFILE" > "$tmp_prof"
+            echo "system-db:jos" >> "$tmp_prof"
+        fi
+        chmod 0644 "$tmp_prof"
+        mv "$tmp_prof" "$PROFILE"
+    fi
+fi
+
+# Recycle any running local PULSE HTTP server so upgraded HTML/CSS/JS/RSS logic takes effect
+# immediately on next visit (non-destructive; never touches GNOME Shell or user sessions).
+if command -v pkill >/dev/null 2>&1; then
+    pkill -f 'python3.*pulse-news-server\.py' 2>/dev/null || true
+fi
+
+# NOTE: Never invoke `su -` / PAM inside dpkg maintainer scripts.
+# New logins activate J_OS automatically via /etc/dconf/db/jos + XDG autostart.
+PKG_VER="$(dpkg-query -W -f='${Version}' j-os-desktop 2>/dev/null || echo 'prot05')"
+echo "J_OS Desktop prot05 (${PKG_VER}) installed cleanly."
+if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
+    echo "To activate in your current desktop session right now (without logging out), run as $SUDO_USER:"
+    echo "  j-os-apply-user-config --force"
+fi

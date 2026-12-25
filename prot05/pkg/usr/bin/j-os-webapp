@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ARG1="${1:-}"
+ARG2="${2:-}"
+ARG3="${3:-}"
+
+URL=""
+CRX_ID=""
+WS_NUM=""
+
+if [[ "$ARG1" =~ ^[0-9]+$ ]]; then
+    WS_NUM="$ARG1"
+    URL="$ARG2"
+    CRX_ID="$ARG3"
+else
+    CRX_ID="$ARG1"
+    URL="$ARG2"
+fi
+
+if [[ -z "$URL" && -z "$CRX_ID" ]]; then
+    echo "Usage: j-os-webapp <workspace_num> <url> [crx_id]" >&2
+    exit 1
+fi
+
+SLOT="${WS_NUM:-0}"
+WM_CLASS="jos-webapp"
+if [[ -n "$WS_NUM" ]]; then
+    WM_CLASS="jos-webapp-ws${WS_NUM}"
+elif [[ -n "$CRX_ID" ]]; then
+    WM_CLASS="chrome-${CRX_ID}-Default"
+fi
+
+# Give each BASE workspace webapp its own isolated Chrome Beta profile directory so
+# WS1 and WS2 have independent browser processes, Wayland app_ids, and cgroup v2
+# scopes (allowing WS1 to reclaim RAM while WS2 streams music).
+PROFILE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/j-os/webapp-profiles/ws${SLOT}"
+SEED_MARKER="$PROFILE_DIR/.jos-seeded"
+SEED_LOCK="$PROFILE_DIR/.jos-seed.lock"
+SRC_PROFILE="$HOME/.config/google-chrome-beta"
+
+if [[ ! -f "$SEED_MARKER" ]]; then
+    mkdir -p "$PROFILE_DIR"
+    (
+        if command -v flock >/dev/null 2>&1; then
+            flock -w 15 9 || true
+        fi
+        if [[ ! -f "$SEED_MARKER" ]]; then
+            if [[ -d "$SRC_PROFILE" && ! -d "$PROFILE_DIR/Default" ]]; then
+                python3 - "$SRC_PROFILE" "$PROFILE_DIR" <<'PY' 2>/dev/null || true
+import json, os, shutil, sys
+
+src, dst = sys.argv[1], sys.argv[2]
+SKIP_NAMES = {
+    'SingletonLock', 'SingletonCookie', 'SingletonSocket', 'DevToolsActivePort',
+    'LOCK', 'Cache', 'Code Cache', 'GPUCache', 'GrShaderCache', 'GraphiteDawnCache',
+    'ShaderCache', 'DawnWebGPUCache', 'DawnGraphiteCache', 'Crash Reports',
+    'BrowserMetrics', 'component_crx_cache', 'extensions_crx_cache', 'OptimizationGuidePredictionModels',
+    'OnDeviceHeadSuggestModel', 'Safe Browsing', 'WidevineCdm', 'CacheStorage',
+}
+
+def copy_item(s, d):
+    if os.path.islink(s):
+        return
+    if os.path.isdir(s):
+        os.makedirs(d, exist_ok=True)
+        for name in os.listdir(s):
+            if name in SKIP_NAMES or name.startswith('Singleton') or name.endswith(('-journal', '-wal', '-shm')):
+                continue
+            copy_item(os.path.join(s, name), os.path.join(d, name))
+    else:
+        try:
+            shutil.copy2(s, d)
+        except OSError:
+            pass
+
+for top in ('Local State', 'Default'):
+    sp = os.path.join(src, top)
+    if os.path.exists(sp):
+        copy_item(sp, os.path.join(dst, top))
+
+# Mark copied Default/Preferences as cleanly exited so Chrome never shows "Restore pages?"
+prefs_path = os.path.join(dst, 'Default', 'Preferences')
+if os.path.isfile(prefs_path):
+    try:
+        with open(prefs_path, 'r', encoding='utf-8') as fh:
+            doc = json.load(fh)
+        prof = doc.setdefault('profile', {})
+        if isinstance(prof, dict):
+            prof['exit_type'] = 'Normal'
+            prof['exited_cleanly'] = True
+        tmp = prefs_path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as fh:
+            json.dump(doc, fh)
+        os.replace(tmp, prefs_path)
+    except Exception:
+        pass
+PY
+            fi
+            date -Iseconds > "$SEED_MARKER" 2>/dev/null || touch "$SEED_MARKER"
+        fi
+    ) 9>"$SEED_LOCK"
+fi
+
+# Launch URL in app mode directly (Chrome 130+ creates its own isolated
+# `app-com.google.Chrome.beta-<pid>.scope`, avoiding double-cgroup crashpad leaks).
+for bin in /opt/google/chrome-beta/google-chrome-beta google-chrome-beta /opt/google/chrome/google-chrome google-chrome chromium chromium-browser brave-browser microsoft-edge; do
+    if [[ -x "$bin" ]] || command -v "$bin" >/dev/null 2>&1; then
+        if [[ -n "$URL" ]]; then
+            exec "$bin" \
+                "--user-data-dir=$PROFILE_DIR" \
+                "--profile-directory=Default" \
+                "--app=$URL" \
+                "--class=$WM_CLASS" \
+                --no-first-run \
+                --no-default-browser-check
+        else
+            exec "$bin" \
+                "--user-data-dir=$PROFILE_DIR" \
+                "--profile-directory=Default" \
+                "--app-id=$CRX_ID" \
+                "--class=$WM_CLASS" \
+                --no-first-run \
+                --no-default-browser-check
+        fi
+    fi
+done
+
+exec xdg-open "$URL"

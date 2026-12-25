@@ -1,0 +1,147 @@
+# J_OS prot05 — 5-Pass Timed Deep Logic & Host Audit (5 minutes per pass)
+# Started: 2026-12-22 18:58:57
+# Every finding below was identified through direct code & host logic inspection.
+
+========================================================================
+PASS 1: PULSE Server, PDF Saver, Bootstrap & Launchers
+Started: 2026-12-22 18:58:57 (target: 300s / 5m00s)
+========================================================================
+- [HIGH] [2026-12-22 19:00:44 | +107s] (pulse-news-server.py) Open With submenu unreachable on mouse transition (10px hover gap + no hover-intent + no bottom clamp)
+    Detail: Lines 893-951 & 1214-1232: .ctx-submenu uses left: calc(100% + 4px) inside .ctx-menu with padding: 6px, creating a 10px dead hover gap between Open With and the browser list. Moving the mouse across the gap breaks :hover and collapses the submenu immediately. Also lacks JS hover-intent grace delay and vertical viewport clamping when right-clicking near the bottom edge.
+- [HIGH] [2026-12-22 19:00:44 | +107s] (pulse-pdf-helper.py) CDP WebSocket client drops fragmented RFC 6455 frames + unbounded print loop + fallback leaks process group
+    Detail: Lines 138-155: _LocalCDPWebSocket.recv_json() ignores FIN bit (b1 & 0x80) and continuation opcode 0x0; large Page.printToPDF base64 responses split across frames raise JSONDecodeError and fail CDP. Line 101 skips HTTP 101 verification. Lines 248-254 lack a total monotonic deadline (events reset socket timeout). Line 321 fallback subprocess.run() omits start_new_session/killpg, leaking headless Chromium children on timeout.
+- [MEDIUM] [2026-12-22 19:00:44 | +107s] (pulse-bootstrap-helper.py) save_pulse_config() overwrites and wipes user local_feeds in pulse-config.json
+    Detail: Lines 366-382: save_pulse_config() constructs a fresh payload dict and atomically replaces ~/.local/share/j-os/pulse-config.json without preserving existing local_feeds entries supported by pulse-news-server.py.
+- [MEDIUM] [2026-12-22 19:00:44 | +107s] (pulse-news-server.py) discover_system_browsers() breaks multi-token Exec= entries (Flatpak/Snap wrappers)
+    Detail: Lines 139-145 & 1418: Taking raw_exec.split()[0] drops subcommand arguments for Flatpak/Snap/wrapper browsers (e.g. 'flatpak run org.mozilla.firefox'), deduplicating all Flatpak browsers under /usr/bin/flatpak and failing on launch.
+- [MEDIUM] [2026-12-22 19:00:44 | +107s] (pulse-news-server.py) Transient Nominatim failure permanently caches empty county + cache_key omits local_feeds + hardcoded cyan styles
+    Detail: Lines 391-419: _COUNTY_CACHE is unprotected across threads and permanently caches empty string on transient boot/network error. Lines 546-554: fetch_feed cache_key omits local_feeds and _FEED_CACHE never evicts old entries. Lines 692, 747-795, 836, 854, 899, 942: hardcoded cyan rgba(85,230,255,...) and blue-dark backgrounds ignore custom J_OS themes (e.g. Amber).
+- [HIGH] [2026-12-22 19:01:39 | +162s] (pulse-news-server.py) parse_rss_items() mangles direct-publisher headlines containing ' - ' and drops Atom feeds / BOM-prefixed XML
+    Detail: Lines 296-330: The ' - ' title/source split runs BEFORE applying default_source, so direct hometown publisher feeds (West Plains Daily Quill, Ozark Radio News, NPR, etc.) with ' - ' in an article title have the second half of their headline stripped into a fake source label. Also ET.fromstring fails on leading UTF-8 BOM/whitespace, and Atom <entry> feeds return 0 items.
+- [MEDIUM] [2026-12-22 19:01:39 | +162s] (pulse-news-server.py) Open PULSE pages never sync updated topics/location from /api/config after Configure PULSE + unthrottled scroll localStorage writes + stale submenu state
+    Detail: Lines 1016, 1250-1285: After saving changes in pulse-bootstrap-helper.py, open /topics, /local, /state, /country webapps keep stale tab labels and header/subtitle until full browser restart. Line 1292 writes localStorage synchronously on every scroll event. Line 1182 does not clear #ctxOpenWithWrap.open when right-clicking a new card.
+- [MEDIUM] [2026-12-22 19:01:40 | +162s] (pulse-news-server.py) discover_system_browsers() misses Snap and Flatpak desktop directories
+    Detail: Line 109: Only scans /usr/share/applications and ~/.local/share/applications, missing /var/lib/snapd/desktop/applications and Flatpak export directories for installed Snap/Flatpak browsers.
+- [MEDIUM] [2026-12-22 19:01:40 | +162s] (j-os-pulse-webapp / j-os-pulse-server) Upgrading .deb leaves stale pulse-news-server.py running on port 17420 + wrapper scripts prefer stale user-local extension copies
+    Detail: j-os-pulse-webapp checks /api/health without checking script version/mtime, and DEBIAN/postinst never restarts pulse-news-server.py, so upgraded PULSE UI/RSS fixes do not take effect until reboot. Also j-os-pulse-server, j-os-pulse-bootstrap, and j-os-onboard prefer ~/.local/share/gnome-shell/extensions/... unconditionally even if older than /usr/share/...
+- [LOW] [2026-12-22 19:01:40 | +162s] (onboard-helper.py / j-os-webapp) Onboarding Step 4 creates slot Default/ before j-os-webapp seeds Step 2 Chrome Beta login
+    Detail: onboard-helper.py lines 1223-1232 launches Chrome Beta in webapp-profiles/ws{N} before j-os-webapp seeds from ~/.config/google-chrome-beta, creating Default/ so j-os-webapp line 49 skips seeding the Step 2 Chrome Beta account.
+- [MEDIUM] [2026-12-22 19:01:59 | +181s] (pulse-pdf-helper.py) CDP ignores Page.navigate errorText, risks printing about:blank, and fallback shutil.move crashes uncaught
+    Detail: Lines 212-235: _print_via_cdp ignores id=2 Page.navigate errorText (waiting 18s and saving a Chrome error page as a 'successful' PDF) and does not guard against an early about:blank loadEventFired before navigate ack. Line 337: shutil.move(tmp_pdf, dest_path) is outside try/except, crashing without a failure notification on unwritable destinations.
+- [MEDIUM] [2026-12-22 19:02:19 | +202s] (pulse-news-server.py) Async race condition in loadFeed() overwrites active topic tab + double-encoded HTML entities in titles + BrokenPipe tracebacks
+    Detail: Lines 1058-1064 & 1250-1285: Rapidly switching topic tabs on /topics fires overlapping fetch('/api/feed') calls without a request sequence guard; slower prior tab responses overwrite the currently selected tab's articles. Also parse_rss_items() does not html.unescape() titles, ThreadPoolExecutor caps at 6 workers for 8 local feeds, and _send() does not catch BrokenPipeError/ConnectionResetError.
+- [HIGH] [2026-12-22 19:03:38 | +281s] (pulse-news-server.py) 1MB resp.read(1048576) truncates full-text WordPress RSS feeds (Missouri Independent returns 0 items)
+    Detail: Line 537: _fetch_single_feed() truncates feeds at 1 MiB. Live check confirmed missouriindependent.com/feed/ exceeds 1 MiB (full HTML in CDATA), truncating mid-CDATA and raising ET.ParseError ('unclosed CDATA section') -> 0 items on State News. Raise cap to 4 MiB and add truncated-RSS recovery.
+- [LOW] [2026-12-22 19:04:08 | +310s] (pulse-news-server.py) Bing News intermittently returns JS/HTML instead of RSS XML causing raw ParseError
+    Detail: Live feed probe showed bing.com/news/search?format=rss returns <script> HTML for generic queries like 'Technology news'/'Science news'; _fetch_single_feed should detect non-XML HTML responses cleanly instead of reporting raw ET.ParseError.
+-- End Pass 1 at 2026-12-22 19:04:08 | Duration: 311.0s (5m10s) | Findings: 14 --
+
+========================================================================
+PASS 2: Core Extension, Edge WS3, Layout & Window Scoping
+Started: 2026-12-22 19:04:08 (target: 300s / 5m00s)
+========================================================================
+- [HIGH] [2026-12-22 19:05:36 | +87s] (extension.js) _queuePulseReload() re-adopts dying PULSE windows immediately after async win.delete()
+    Detail: Lines 1430-1440: _queuePulseReload() calls _teardownPulseWebapps(false, true) (async win.delete) and synchronously calls _syncActiveDesktopWebapps() in the same tick. PinnedWindow's constructor immediately calls _adoptExisting() and re-adopts the dying PULSE windows before Chrome Beta closes them, leaving blank PULSE slots after reconfiguration.
+- [HIGH] [2026-12-22 19:05:36 | +87s] (chromeWorkspace.js / pulse-news-server.py) Frozen BASE WS3 browser (Microsoft Edge) hangs PULSE 'Open With -> Edge' via SingletonSocket
+    Detail: When user switches BASE -> PULSE, ResourceLifecycleManager freezes Edge's cgroup (cgroup.freeze=1). If user then clicks Open With -> Microsoft Edge on a PULSE article, the new Edge process connects to the frozen main Edge process via SingletonSocket and hangs indefinitely instead of opening the article.
+- [MEDIUM] [2026-12-22 19:05:36 | +88s] (lib/pinnedWindow.js) _onWindowCreated() leaks 7 persistent signals per unrelated window forever when pin has no window
+    Detail: Lines 268-325: When a PinnedWindow has no adopted window (e.g. unconfigured WS2 or closed WS3 Edge), _onWindowCreated() connects notify::wm-class, notify::gtk-application-id, notify::title, shown, unmanaged, first-frame, and destroy to EVERY unrelated app window and never times them out, firing check() on every title change for the window's entire lifetime.
+- [MEDIUM] [2026-12-22 19:05:36 | +88s] (extension.js) _stopPulseServer() uses unscoped 'pkill -f pulse-news-server\.py' + desktop-scope-exempt-apps live update ignored + ensureOptimalDisplay sync-throw bypasses _displayReady
+    Detail: Lines 1660-1667: pkill -f can kill editors/shells/other users mentioning pulse-news-server.py; should scope to current user and python3 process. Lines 1585-1597: changing desktop-scope-exempt-apps does not release already-minimized windows. Lines 166-180: calling ensureOptimalDisplay before _build() causes synchronous D-Bus errors to return early on !this._surface, leaving _displayReady=false forever.
+- [LOW] [2026-12-22 19:05:36 | +88s] (lib/chromeWorkspace.js) sendEdgeCopilotShortcut() drops vkbd ref immediately + isActualGoogleChromeWindow() rejects edge-beta/dev even when configured
+    Detail: Lines 178-194: Clutter virtual keyboard device can be GC'd before future-timestamped (+27ms) key releases complete; hold ref briefly until release. Line 105: unconditionally rejects microsoft-edge-beta/dev even if chrome-desktop-id explicitly targets them.
+- [MEDIUM] [2026-12-22 19:06:16 | +128s] (extension.js) _isPulseWindow() misclassifies Microsoft Edge / Firefox tabs with 'J_OS PULSE' in title as PULSE webapps
+    Detail: Lines 869-873: Title fallback only excludes ' - google chrome' and ' - google chrome beta', omitting ' - microsoft edge', ' — mozilla firefox', and ' - chromium'. Reading docs/pages mentioning 'J_OS PULSE' in Edge or Firefox hides that browser window in BASE Overview and blocks _stopPulseServer().
+- [MEDIUM] [2026-12-22 19:06:17 | +128s] (extension.js) _isBaseManagedWindow() hides Edge windows opened intentionally on PULSE from Overview/Alt+Tab + PULSE switch flash
+    Detail: Lines 888-891: Matches every Microsoft Edge window as BASE-managed even when opened explicitly on PULSE via 'Open With -> Edge', hiding it in PULSE Overview/Alt+Tab. Also lines 1212-1229: _teardownPulseWebapps leaves PULSE windows unminimized during async media check, briefly flashing over BASE WS1.
+- [LOW] [2026-12-22 19:06:17 | +128s] (lib/snapshots.js / lib/desktopWindowScope.js) loadSnapshot() lacks NaN guard on int keys; DesktopWindowScopeManager tracks Wayland windows before wm_class arrives
+    Detail: snapshots.js line 142: set_int(key, Number(val)) does not check Number.isFinite(). desktopWindowScope.js lines 39-42: tracks windows synchronously on window-created before Wayland wm_class/gtk_application_id commit, temporarily tracking exempt/managed windows until next desktop switch.
+- [MEDIUM] [2026-12-22 19:06:46 | +158s] (lib/chromeWorkspace.js) activateAndFocus() bypasses PinnedWindow launch guard, allowing duplicate browser spawns on rapid Dock clicks
+    Detail: Line 322: activateAndFocus() calls this._launchBrowser(false) directly instead of this._pin.launch(), skipping the 30s _launchGuardId / RELAUNCH_COOLDOWN_US and _claimUntil window.
+- [LOW] [2026-12-22 19:06:46 | +158s] (extension.js) Burst GSettings updates on center-app-*/workspace2-app-* rebuild BASE webapps 3x synchronously
+    Detail: Lines 1644-1652: When onboard-helper.py writes url+match+id atomically via settings.apply(), _onSettingChanged fires 3 times and calls _syncActiveDesktopWebapps() + _syncDockFilter() 3 times synchronously instead of coalescing via a short debounce.
+- [HIGH] [2026-12-22 19:07:14 | +186s] (lib/chromeWorkspace.js) False crash recovery relaunches Microsoft Edge after clean manual close when background process stays alive
+    Detail: Lines 466-486: While Edge runs (or stays resident with background apps enabled), Default/Preferences keeps profile.exit_type='Crashed' (confirmed live on host: PID 4216 holds SingletonLock with exit_type='Crashed'). After 5 poll attempts (4s), _scheduleExitCheck falls through to readBrowserExitTypeAsync even while isBrowserProcessStillAlive() is still TRUE, falsely treating a live background Edge process as a crash and relaunching it.
+- [LOW] [2026-12-22 19:07:14 | +186s] (extension.js) pulse-configured flipping true while already on PULSE is silently ignored + _lateRelayoutId not cleared in _teardown()
+    Detail: Line 1653 skips key==='pulse-configured' and falls through unhandled; if active-desktop is already 'pulse', PULSE webapps never instantiate. Also _lateRelayoutId is cleared in _clearTimers() but not in _teardown() when master-enabled toggles off within 3s of enable().
+- [LOW] [2026-12-22 19:08:18 | +250s] (extension.js / lib/theme.js) _spawnHelper() lacks try/catch + jos-webapp-wsN.desktop overrides updated center-app-url + rgbaString NaN alpha
+    Detail: extension.js line 1385: _spawnHelper() throws uncaught into GearMenu/ClockCalendar callbacks if helper fails to spawn. Lines 1079-1091: When desktopId is jos-webapp-ws1/2.desktop, launching via AppSystem uses the stale URL inside .desktop even if center-app-url/workspace2-app-url was updated in GSettings. theme.js line 61: rgbaString() emits 'NaN' if alphaOverride is NaN.
+-- End Pass 2 at 2026-12-22 19:09:14 | Duration: 306.5s (5m06s) | Findings: 13 --
+
+========================================================================
+PASS 3: Desktop Widgets, Lifecycle, Isolation, Dock & Prefs
+Started: 2026-12-22 19:09:14 (target: 300s / 5m00s)
+========================================================================
+- [HIGH] [2026-12-22 19:09:54 | +39s] (lib/resourceLifecycle.js) ALLOWED_SCOPE_PREFIXES omits Microsoft Edge scopes so BASE WS3 Edge never gets RAM reclaim
+    Detail: Lines 20-27: Only lists Chrome/jos-webapp/jos-pulse prefixes, omitting 'app-com.microsoft.Edge' and 'app-gnome-microsoft\x2dedge'. readCgroupDirForPid() returns null for Edge, completely disabling media-guarded memory.reclaim on BASE WS3.
+- [MEDIUM] [2026-12-22 19:09:54 | +39s] (widgets/clockCalendar.js) Expired countdown stays stuck showing '⏳ 00:00' on desktop clock widget indefinitely
+    Detail: Lines 226-233: _formatLivePill() renders countdown whenever (rem > 0 || cd.running). If a running countdown finishes while clock-calendar-helper.py is closed (or clock-state.json has remaining_sec=0, running=true), the widget permanently displays '⏳ 00:00' (confirmed directly in user's Dec 22 screenshot!).
+- [LOW] [2026-12-22 19:09:54 | +40s] (widgets/media.js / widgets/controlCenter.js / widgets/clockCalendar.js) Unbounded album art cache in RAM-backed XDG_RUNTIME_DIR + right-click PopupMenus stay in uiGroup after close
+    Detail: media.js lines 31-41 & 531-562: /run/user/<uid>/j-os-art grows without bound in tmpfs RAM across tracks. controlCenter.js line 193 & clockCalendar.js line 167: right-click PopupMenus remain mounted in Main.uiGroup after closing until next right-click or widget destroy.
+- [HIGH] [2026-12-22 19:10:32 | +77s] (prefs.js) gcal-sync-interval-minutes SpinRow allows up to 1440 while gschema.xml caps range at 240
+    Detail: prefs.js line 312 sets SpinRow upper=1440, but gschema.xml line 236 enforces <range min='5' max='240'/>. Values > 240 trigger GLib-GIO-CRITICAL out-of-range write failures.
+- [MEDIUM] [2026-12-22 19:10:32 | +77s] (lib/classicWorkspace.js) destroy() leaves DING desktop icons hidden when J_OS disables on WS1-WS3 and DING remains enabled
+    Detail: Lines 296-297: Calls _unwatchAllActors(!willDisableDing && onTargetWs) even when !willDisableDing restores DING's _showInAllDesktops=true; if user disables J_OS or toggles classic-workspace off while on WS1-3, Ubuntu desktop icons remain invisible until DING restarts.
+- [LOW] [2026-12-22 19:10:32 | +77s] (widgets/lockOverlay.js / widgets/clipboard.js) PIN backoff 1<<n bitwise overflow after 36 failures + missing application/x-kde-passwordManagerHint MIME
+    Detail: lockOverlay.js line 261: 1 << (failedAttempts - 5) overflows to negative at n=31, bypassing backoff and displaying negative seconds. clipboard.js line 7: should also block 'application/x-kde-passwordManagerHint'.
+- [HIGH] [2026-12-22 19:11:31 | +136s] (lib/resourceLifecycle.js / j-os-resource-ctl) Live host check proves Microsoft Edge runs in app-org.chromium.Chromium-<pid>.scope
+    Detail: Verified via /proc/4216/cgroup: Microsoft Edge (/opt/microsoft/msedge/msedge) creates systemd scope 'app-org.chromium.Chromium-4216.scope' (not app-com.microsoft.Edge). Both resourceLifecycle.js and j-os-resource-ctl must whitelist 'app-org.chromium.Chromium', 'app-com.microsoft.Edge', and 'app-gnome-microsoft\x2dedge'.
+- [MEDIUM] [2026-12-22 19:12:01 | +167s] (lib/dockFilter.js) _box child-added triggers _scheduleScan() -> refresh() -> dash._queueRedisplay() feedback cycle
+    Detail: Lines 161, 201-220: When Ubuntu Dock adds a child during _redisplay(), child-added schedules refresh() which calls dash._queueRedisplay() again unnecessarily. Scanning from box child-added should only run _hideBoxChildren() without re-queuing _queueRedisplay().
+- [LOW] [2026-12-22 19:12:02 | +167s] (widgets/clockCalendar.js / widgets/media.js / prefs.js) clockCalendar _loadState() delays UI update up to 1s + media _removePlayer() missing _destroyed guard + stale 'Chrome' wording in prefs.js
+    Detail: clockCalendar.js line 200: _loadState() does not call _tick() immediately on file change. media.js line 330: _removePlayer() lacks _destroyed guard and data: URI regex misses optional charset params. prefs.js lines 230, 271 still say 'Chrome' instead of 'WS3 browser (Edge/Chrome)'.
+- [LOW] [2026-12-22 19:12:41 | +206s] (widgets/theme & stylesheet.css) Custom themes (e.g. Amber) leave faint cyan CSS backgrounds on buttons/dividers + unguarded loadSnapshot click + ANSI chars in NODE log
+    Detail: stylesheet.css hardcodes cyan rgba(85,230,255,0.10) button fills and scratch-body borders that applyTheme() does not override. gearMenu.js line 191 lacks try/catch around loadSnapshot(). node.js line 189 does not strip ANSI/control chars before Pango set_markup().
+-- End Pass 3 at 2026-12-22 19:14:25 | Duration: 310.2s (5m10s) | Findings: 10 --
+
+========================================================================
+PASS 4: Control Center GTK4 Apps & Privileged Helpers
+Started: 2026-12-22 19:14:25 (target: 300s / 5m00s)
+========================================================================
+- [HIGH] [2026-12-22 19:14:49 | +24s] (usr/bin/j-os-net-ctl) nft cgroupv2 quoting fails on systemd \x2d scopes + cmd_close_port omits --force, local rule delete, and returncode check
+    Detail: Lines 93, 119, 129: Systemd cgroup names containing '\x2d' (e.g. app-gnome-google\x2dchrome-...) are not backslash-escaped inside nft double-quoted strings. Lines 192-203: cmd_close_port never deletes 'in on lo' local rules, omits '--force' on ufw delete, and ignores r3.returncode (returning ok:true even when ufw fails).
+- [LOW] [2026-12-22 19:14:49 | +24s] (usr/bin/j-os-pyserver) Negative/invalid Content-Length crashes do_POST and IPv6 bind address fails AF_INET
+    Detail: Line 72: Invalid or negative Content-Length raises ValueError or blocks rfile.read(-1). Line 128: ThreadingHTTPServer hardcodes AF_INET and fails if user binds to ::1 or ::.
+- [HIGH] [2026-12-22 19:15:17 | +51s] (cron-manager-helper.py / system-update-helper.py / systemd-manager-helper.py) First launch with --tab new or --tab check opens DUPLICATE dialogs/actions
+    Detail: do_command_line() calls self.activate() (which creates the window and triggers initial_tab actions) and THEN unconditionally calls handle_tab(tab)/set_mode(tab) again on the brand-new window, stacking two Create Cron Job modals on --tab new and two Refresh APT confirmation dialogs on --tab check.
+- [MEDIUM] [2026-12-22 19:15:17 | +51s] (cron-manager-helper.py / systemd-manager-helper.py / system-update-helper.py) Cancelled root cron toggle leaves UI switch desynced + GTK4 Popover unparent warnings + unbounded TextMark leak
+    Detail: cron-manager-helper.py line 577 skips re-rendering _root_list when root save/pkexec fails, leaving the Gtk.Switch in the wrong state. systemd-manager-helper.py line 450 & cron-manager-helper.py line 395 never unparent closed Gtk.Popovers from ListBoxRows. system-update-helper.py line 469 creates a new Gtk.TextMark on every output line without deleting it.
+- [LOW] [2026-12-22 19:15:17 | +52s] (gcal_sync.py) Daily RRULE older than 6.8 years hits safety=2500 cap before reaching current year
+    Detail: Lines 502-527: _expand_rrule iterates day-by-day from DTSTART with safety<2500 (~6.8 yrs), silently dropping current occurrences of older daily recurring events when COUNT is unset.
+- [HIGH] [2026-12-22 19:15:38 | +73s] (memory-manager-helper.py / network-manager-helper.py) 3-second auto-refresh destroys open right-click context menus mid-interaction + GtkPopover unparent warnings
+    Detail: Both apps wipe and rebuild their GtkListBox every 3 seconds even while a right-click GtkPopover is open, abruptly vanishing the context menu under the user's cursor and leaking/warning on parented popovers. Also memory-manager-helper.py line 747 runs 'pkexec renice' synchronously on the GTK main thread.
+- [LOW] [2026-12-22 19:15:38 | +73s] (network-manager-helper.py / memory-manager-helper.py) _prev_bytes dict grows unboundedly over time + pretty_app_name omits Microsoft Edge
+    Detail: network-manager-helper.py line 369 never prunes closed connections from self._prev_bytes. memory-manager-helper.py line 150 pretty_app_name labels msedge as raw 'msedge' instead of 'Microsoft Edge'.
+- [HIGH] [2026-12-22 19:17:20 | +175s] (memory-manager-helper.py:924,946) _apply_sysctl() and _confirm_drop_caches() run subprocess.run(['pkexec', ...]) synchronously on the GTK main thread, freezing the UI during polkit authentication and kernel cache drop
+- [HIGH] [2026-12-22 19:17:20 | +175s] (network-manager-helper.py:853,979-981) Python Server Restart calls _stop_server() and _start_server() synchronously back-to-back without waiting for SIGTERM port release (causing Address already in use), and _sync_autostart() writes raw unescaped paths/strings into desktop Exec=/Name= fields
+- [MEDIUM] [2026-12-22 19:17:20 | +175s] (system-debugger-helper.py:1113,1554-1568,1614-1641) Right-click Gtk.Popover on ListBoxRow never calls pop.unparent() on closed; _refresh_services() and _on_service_selected() lack request sequence guards so rapid scope toggle or service clicks can display stale results
+- [MEDIUM] [2026-12-22 19:17:20 | +175s] (clock-calendar-helper.py:1147-1228) Google OAuth push_create_event/push_update_event/push_delete_event execute blocking HTTP calls on the GTK main thread (freezing UI up to 12s), and _open_event_dialog() does not validate end_time >= start_time
+- [MEDIUM] [2026-12-22 19:18:01 | +216s] (clock-calendar-helper.py:325-330,1476-1483,1656) Three Clock & Calendar bugs: (1) _restore_clock_state() clears an expired running countdown in memory without persisting running=false to clock-state.json (leaving desktop widget stuck at 00:00); (2) self.gcal_chrome_hint label is created and updated but never appended to any container; (3) L1656 passes raw '&' to Adw.ActionRow.set_subtitle() causing Pango markup parse warning
+- [MEDIUM] [2026-12-22 19:18:34 | +248s] (clock-calendar-helper.py:919,964,997,1046,1095-1127) Calendar month/week/day views slice raw ev['start_iso'][:10] and [11:16] instead of converting timezone-aware ISO strings via parse_event_dt() to local time, displaying UTC Google Calendar events on the wrong date/hour; also read-only google-ical events in _open_event_dialog() fall back to showing 'Local J_OS Calendar' in the Calendar dropdown
+- [LOW] [2026-12-22 19:19:22 | +297s] (usr/bin/j-os-update-ctl:50,55,61,65,78) apt-get upgrade/full-upgrade and dpkg --configure run noninteractively without --force-confdef/--force-confold, which can hang or fail when a modified conffile prompts; also safe-all checks only audit.stdout instead of (stdout+stderr) or audit.returncode
+-- End Pass 4 at 2026-12-22 19:19:38 | Duration: 313.7s (5m13s) | Findings: 14 --
+
+========================================================================
+PASS 5: Host Environment, Live State, GSettings, Permissions & Packaging
+Started: 2026-12-22 19:19:38 (target: 300s / 5m00s)
+========================================================================
+- [HIGH] [2026-12-22 19:22:35 | +176s] (live host: pulse-config.json vs GSettings / pulse-news-server.py) Live GSettings theme is Amber (#ffb84d) while ~/.local/share/j-os/pulse-config.json still holds stale Cyan (#55e6ff) from Dec 19; pulse-news-server.py never reads live GSettings theme-* keys so PULSE webapps stay stuck on stale theme colors
+- [HIGH] [2026-12-22 19:22:35 | +176s] (live host: Edge cgroup + j-os-resource-ctl) Verified live on host: Microsoft Edge PID 4216 runs in app-org.chromium.Chromium-4216.scope consuming 2.13 GiB RAM (29 procs) and NEVER gets reclaimed on WS switch because app-org.chromium.Chromium is missing from ALLOWED_SCOPE_PREFIXES in j-os-resource-ctl and lib/resourceLifecycle.js
+- [MEDIUM] [2026-12-22 19:22:35 | +176s] (DEBIAN/control:7 & DEBIAN/preinst:9-24) Missing 'curl' and 'pkexec' in Depends and preinst REQUIRED_PKGS even though j-os-pulse-webapp polls health via curl and all 5 Control Center privileged helpers invoke pkexec
+- [MEDIUM] [2026-12-22 19:22:35 | +176s] (DEBIAN/postinst:63) Upgrading j-os-desktop leaves any running pulse-news-server.py alive in RAM serving outdated HTML/CSS/JS/RSS logic until manually killed or rebooted; also postinst echoes hardcoded version string instead of reading dpkg-query
+- [MEDIUM] [2026-12-22 19:22:35 | +176s] (etc/xdg/autostart/j-os-desktop-setup.desktop:6 & j-os-onboard.desktop:6) desktop-file-validate reports ERROR on both autostart files: OnlyShowIn=GNOME;ubuntu:GNOME; contains unregistered value 'ubuntu:GNOME' (XDG_CURRENT_DESKTOP splits on ':' so OnlyShowIn=GNOME; already matches Ubuntu GNOME)
+- [LOW] [2026-12-22 19:24:14 | +275s] (prot05/build-prot05.sh:30-39 & DEBIAN/postinst) build-prot05.sh chmod 0644 omits etc/dconf/db/jos.d/*, etc/xdg/autostart/*.desktop, and extension JS files (extension.js, prefs.js, lib/*.js, widgets/*.js); also clean up stray __pycache__ created during module imports
+-- End Pass 5 at 2026-12-22 19:24:58 | Duration: 319.2s (5m19s) | Findings: 6 --
+
+
+================================================================================
+FIX & REBUILD SUMMARY (2.2.5-prot05)
+================================================================================
+All 5 linear 5-minute passes completed (total 26m00s, 57 logged findings).
+All confirmed HIGH, MEDIUM, and LOW bugs across Passes 1–5 have been fixed,
+verified, and packaged into:
+  - /home/jrrosenbum/J_OS/prot05/jos_prot05.deb
+  - /home/jrrosenbum/J_OS/jos_prot05.deb
+  - /tmp/jos_prot05.deb
+  Version: 2.2.5-prot05 | SHA-256: 372f19ec63029f6458a185778698ae118f574265c39dc51ad0efde1291ae3071
+  Outer desktop geometry (lib/layout.js) and /etc/dconf/db/jos.d/00-j-os-defaults preserved verbatim.

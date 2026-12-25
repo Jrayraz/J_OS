@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS System Debugger
+Comment=Graphical journalctl search, systemd unit inspector, and interactive guided diagnostics
+Exec=/usr/bin/j-os-debugger --tab search
+Icon=utilities-terminal
+Terminal=false
+Categories=System;Utility;
+StartupWMClass=org.jos.SystemDebugger
+Actions=LogSearch;GuidedDiagnostics;Services;
+
+[Desktop Action LogSearch]
+Name=Journal Log Search
+Exec=/usr/bin/j-os-debugger --tab search
+
+[Desktop Action GuidedDiagnostics]
+Name=Guided Interactive Diagnostics
+Exec=/usr/bin/j-os-debugger --tab guided
+
+[Desktop Action Services]
+Name=Systemd Service Inspector
+Exec=/usr/bin/j-os-debugger --tab services

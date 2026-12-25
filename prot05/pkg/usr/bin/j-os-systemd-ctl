@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Privileged helper for J_OS Systemd Manager (invoked on demand via pkexec).
+
+Strictly validates action allowlist and systemd unit name format before calling
+/usr/bin/systemctl with argv-only execution (never shell=True).
+"""
+
+import re
+import subprocess
+import sys
+
+ALLOWED_ACTIONS = {"start", "stop", "restart", "reload", "enable", "disable", "daemon-reload"}
+UNIT_RE = re.compile(r"^[A-Za-z0-9@._:\\-]+$")
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: j-os-systemd-ctl <action> [unit]", file=sys.stderr)
+        return 2
+    action = sys.argv[1].strip()
+    if action not in ALLOWED_ACTIONS:
+        print(f"Unsupported action: {action}", file=sys.stderr)
+        return 2
+
+    if action == "daemon-reload":
+        cmd = ["/usr/bin/systemctl", "daemon-reload"]
+    else:
+        if len(sys.argv) < 3:
+            print("Missing unit name.", file=sys.stderr)
+            return 2
+        unit = sys.argv[2].strip()
+        if not unit or not UNIT_RE.match(unit) or ".." in unit or unit.startswith("-"):
+            print(f"Invalid unit name: {unit}", file=sys.stderr)
+            return 2
+        cmd = ["/usr/bin/systemctl", action, unit]
+
+    cp = subprocess.run(cmd, capture_output=True, text=True)
+    if cp.stdout:
+        sys.stdout.write(cp.stdout)
+    if cp.stderr:
+        sys.stderr.write(cp.stderr)
+    return cp.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

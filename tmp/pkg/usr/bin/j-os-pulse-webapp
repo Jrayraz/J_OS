@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+WS_NUM="${1:-1}"
+case "$WS_NUM" in
+    1) ROUTE="country" ;;
+    2) ROUTE="state" ;;
+    3) ROUTE="local" ;;
+    4) ROUTE="topics" ;;
+    *)
+        echo "Usage: j-os-pulse-webapp <1|2|3|4>" >&2
+        exit 1
+        ;;
+esac
+
+PORT="${JOS_PULSE_PORT:-17420}"
+URL="http://127.0.0.1:${PORT}/${ROUTE}"
+WM_CLASS="jos-pulse-ws${WS_NUM}"
+
+# Ensure the lightweight local PULSE news server is running
+if ! python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT}/api/health', timeout=0.4)" >/dev/null 2>&1; then
+    nohup /usr/bin/j-os-pulse-server --port "$PORT" >/dev/null 2>&1 </dev/null &
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.25
+        if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${PORT}/api/health', timeout=0.4)" >/dev/null 2>&1; then
+            break
+        fi
+    done
+fi
+
+# Dedicated per-workspace profile directory avoids Chromium SingletonSocket app_id
+# collisions across WS1..WS4 and keeps PULSE completely isolated from BASE webapps.
+PROFILE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/j-os/pulse-browser/ws${WS_NUM}"
+mkdir -p "$PROFILE_DIR"
+
+# Launch directly (Chrome 130+ places each isolated profile in its own
+# `app-com.google.Chrome.beta-<pid>.scope`, avoiding stranded wrapper scopes).
+for bin in \
+    /opt/google/chrome-beta/google-chrome-beta \
+    google-chrome-beta \
+    /opt/google/chrome/google-chrome \
+    google-chrome \
+    chromium \
+    chromium-browser \
+    brave-browser \
+    microsoft-edge; do
+    if [[ -x "$bin" ]] || command -v "$bin" >/dev/null 2>&1; then
+        exec "$bin" \
+            "--user-data-dir=$PROFILE_DIR" \
+            "--class=$WM_CLASS" \
+            "--app=$URL" \
+            --no-first-run \
+            --no-default-browser-check
+    fi
+done
+
+exec xdg-open "$URL"

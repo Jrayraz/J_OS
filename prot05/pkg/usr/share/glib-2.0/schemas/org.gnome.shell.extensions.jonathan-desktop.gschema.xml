@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.jonathan-desktop" path="/org/gnome/shell/extensions/jonathan-desktop/">
+    <key name="master-enabled" type="b"><default>true</default><summary>Master switch</summary></key>
+    <key name="scratch-enabled" type="b"><default>true</default><summary>Scratch widget</summary></key>
+    <key name="clipboard-enabled" type="b"><default>true</default><summary>Clipboard widget</summary></key>
+    <key name="media-enabled" type="b"><default>true</default><summary>Media widget</summary></key>
+    <key name="node-enabled" type="b"><default>true</default><summary>Node widget</summary></key>
+    <key name="vitals-enabled" type="b"><default>true</default><summary>Vitals rail</summary></key>
+    <key name="clipboard-limit" type="i"><range min="1" max="20"/><default>8</default><summary>Clipboard history size</summary></key>
+    <key name="content-height-percent" type="i">
+      <range min="40" max="100"/><default>67</default>
+      <summary>Content height (% of screen)</summary>
+      <description>Cards and attached webapps end at this percentage of the screen height. The rest stays blank.</description>
+    </key>
+    <key name="center-app-id" type="s">
+      <default>''</default>
+      <summary>Workspace 1 attached webapp desktop id</summary>
+      <description>Desktop file id (without .desktop) of the webapp pinned on Workspace 1. Set dynamically by the onboarding wizard; empty disables it.</description>
+    </key>
+    <key name="center-app-url" type="s">
+      <default>''</default>
+      <summary>Workspace 1 attached webapp URL</summary>
+      <description>User-chosen URL for the Workspace 1 attached desktop webapp.</description>
+    </key>
+    <key name="center-app-match" type="s">
+      <default>''</default>
+      <summary>Workspace 1 dynamic window match tokens</summary>
+      <description>Comma-separated lowercase match tokens (Wayland app_id, host, CRX id) computed dynamically from the user's URL.</description>
+    </key>
+    <key name="workspace2-app-id" type="s">
+      <default>''</default>
+      <summary>Workspace 2 attached webapp desktop id</summary>
+      <description>Desktop file id (without .desktop) of the webapp pinned on Workspace 2. Set dynamically by the onboarding wizard; empty disables it.</description>
+    </key>
+    <key name="workspace2-app-url" type="s">
+      <default>''</default>
+      <summary>Workspace 2 attached webapp URL</summary>
+      <description>User-chosen URL for the Workspace 2 attached desktop webapp.</description>
+    </key>
+    <key name="workspace2-app-match" type="s">
+      <default>''</default>
+      <summary>Workspace 2 dynamic window match tokens</summary>
+      <description>Comma-separated lowercase match tokens (Wayland app_id, host, CRX id) computed dynamically from the user's URL.</description>
+    </key>
+    <key name="hide-attached-dock-icons" type="b">
+      <default>true</default>
+      <summary>Hide attached webapp icons from dock</summary>
+      <description>Keep Workspace 1 and Workspace 2 attached webapps hidden from the Ubuntu Dock.</description>
+    </key>
+    <key name="node-max-priority" type="i">
+      <range min="0" max="7"/><default>4</default>
+      <summary>Node log level</summary>
+      <description>Show journal entries at this syslog priority or more severe (3 = errors, 4 = warnings, 6 = info).</description>
+    </key>
+    <key name="lockscreen-widgets-enabled" type="b">
+      <default>true</default>
+      <summary>Lock screen widgets</summary>
+      <description>Show black PIN-locked widget cards on the lock screen.</description>
+    </key>
+    <key name="lockscreen-pin-hash" type="s">
+      <default>''</default>
+      <summary>Lock screen widget PIN hash</summary>
+      <description>Salted SHA-256 hash of the PIN required to unlock individual widgets on the lock screen.</description>
+    </key>
+    <key name="theme-vitals-bg" type="s">
+      <default>'rgba(3, 10, 16, 0.96)'</default>
+      <summary>Vitals bar color</summary>
+    </key>
+    <key name="theme-widget-bg" type="s">
+      <default>'rgba(5, 15, 23, 0.90)'</default>
+      <summary>Widgets background color</summary>
+    </key>
+    <key name="theme-webapp-color" type="s">
+      <default>'#55e6ff'</default>
+      <summary>Attached webapps border and accent color</summary>
+    </key>
+    <key name="theme-text-color" type="s">
+      <default>'#e7fbff'</default>
+      <summary>J_OS text color</summary>
+    </key>
+    <key name="theme-accent-color" type="s">
+      <default>'#55e6ff'</default>
+      <summary>J_OS accent color</summary>
+    </key>
+    <key name="desktop-switcher-enabled" type="b">
+      <default>true</default>
+      <summary>Desktop Selection frame</summary>
+      <description>Show the bottom-left symmetric Desktop Selection switcher (BASE / PULSE / 3 / 4).</description>
+    </key>
+    <key name="active-desktop" type="s">
+      <default>'base'</default>
+      <summary>Active J_OS Desktop</summary>
+      <description>Currently selected J_OS Desktop profile ('base' or 'pulse'), independent of GNOME workspaces.</description>
+    </key>
+    <key name="pulse-configured" type="b">
+      <default>false</default>
+      <summary>PULSE Desktop bootstrapped</summary>
+      <description>Whether the PULSE News Desktop bootstrap GUI has been completed.</description>
+    </key>
+    <key name="pulse-zip" type="s">
+      <default>''</default>
+      <summary>PULSE Desktop ZIP / postal code</summary>
+      <description>User ZIP or postal code used to resolve country, state, and local news feeds.</description>
+    </key>
+    <key name="pulse-city" type="s">
+      <default>''</default>
+      <summary>PULSE Desktop local city</summary>
+      <description>Resolved city or town name for PULSE Workspace 3 local news.</description>
+    </key>
+    <key name="pulse-state" type="s">
+      <default>''</default>
+      <summary>PULSE Desktop state / region</summary>
+      <description>Resolved state or region name for PULSE Workspace 2 state news.</description>
+    </key>
+    <key name="pulse-country" type="s">
+      <default>'United States'</default>
+      <summary>PULSE Desktop country</summary>
+      <description>Resolved country name for PULSE Workspace 1 headlines.</description>
+    </key>
+    <key name="pulse-country-code" type="s">
+      <default>'US'</default>
+      <summary>PULSE Desktop ISO-2 country code</summary>
+      <description>Two-letter country code used when querying national and regional RSS feeds.</description>
+    </key>
+    <key name="pulse-topics" type="s">
+      <default>'[]'</default>
+      <summary>PULSE Desktop Workspace 4 topics (JSON array)</summary>
+      <description>JSON-encoded list of up to five user-selected news topics shown in five tabs on Workspace 4.</description>
+    </key>
+    <key name="chrome-workspace-enabled" type="b">
+      <default>false</default>
+      <summary>BASE Workspace 3 dedicated Microsoft Edge surface (prot04)</summary>
+      <description>When enabled on BASE layout, replaces the Workspace 3 fallback with a persistent full-area Microsoft Edge instance (Suno + Copilot).</description>
+    </key>
+    <key name="ubuntu-classic-workspace-enabled" type="b">
+      <default>false</default>
+      <summary>BASE Workspace 4 classic Ubuntu/GNOME desktop (prot03)</summary>
+      <description>When enabled on BASE layout, replaces the Workspace 4 fallback with unobstructed Ubuntu/GNOME desktop interaction.</description>
+    </key>
+    <key name="workspace-ui-visibility-enabled" type="b">
+      <default>false</default>
+      <summary>Workspace-scoped J_OS home card visibility (prot03)</summary>
+      <description>When enabled, removes/hides the four J_OS home cards on BASE Workspace 3 and Workspace 4 while keeping BASE WS1/WS2 and Pulse unchanged.</description>
+    </key>
+    <key name="chrome-dock-focus-enabled" type="b">
+      <default>false</default>
+      <summary>Ubuntu Dock Google Chrome click focuses BASE Workspace 3 (prot03)</summary>
+      <description>When enabled, clicking the Google Chrome icon in the right Ubuntu Dock switches to BASE layout / Workspace 3 and focuses the existing Chrome window.</description>
+    </key>
+    <key name="chrome-workspace-index" type="i">
+      <range min="2" max="3"/><default>2</default>
+      <summary>0-based Ubuntu workspace index for BASE Google Chrome</summary>
+      <description>Default 2 corresponds to Ubuntu Workspace 3 (WS1/WS2 reserved).</description>
+    </key>
+    <key name="ubuntu-classic-workspace-index" type="i">
+      <range min="2" max="3"/><default>3</default>
+      <summary>0-based Ubuntu workspace index for BASE classic Ubuntu desktop</summary>
+      <description>Default 3 corresponds to Ubuntu Workspace 4 (WS1/WS2 reserved).</description>
+    </key>
+    <key name="chrome-desktop-id" type="s">
+      <default>'microsoft-edge.desktop'</default>
+      <summary>Desktop ID for dedicated BASE Workspace 3 browser (default Microsoft Edge)</summary>
+    </key>
+    <key name="chrome-binary" type="s">
+      <default>'/usr/bin/microsoft-edge-stable'</default>
+      <summary>Executable path for dedicated BASE Workspace 3 browser (default Microsoft Edge)</summary>
+    </key>
+    <key name="ws3-browser-startup-url" type="s">
+      <default>'https://suno.com/@jomarham3577'</default>
+      <summary>Initial URL opened automatically in the persistent BASE Workspace 3 browser</summary>
+      <description>Opened automatically when the dedicated BASE Workspace 3 browser starts in the Default signed-in profile. Leave empty to use browser default startup tabs.</description>
+    </key>
+    <key name="ws3-browser-open-copilot" type="b">
+      <default>true</default>
+      <summary>Auto-open Microsoft Edge Copilot side pane on BASE Workspace 3</summary>
+      <description>Automatically opens the Microsoft Edge Copilot sidebar (Ctrl+Shift+.) once on first focus so Copilot can inspect the active page alongside you.</description>
+    </key>
+    <key name="chrome-auto-recover-crash" type="b">
+      <default>true</default>
+      <summary>Auto-recover BASE Workspace 3 browser after a crash</summary>
+      <description>Automatically relaunches the BASE Workspace 3 browser if it exits abnormally (exit_type=Crashed), while respecting manual window closes.</description>
+    </key>
+    <key name="webapp-freeze-reclaim-enabled" type="b">
+      <default>true</default>
+      <summary>Media-guarded freeze and RAM reclaim for inactive webapps and Chrome</summary>
+      <description>Freezes inactive workspace webapps and BASE WS3 Chrome via cgroup v2 and reclaims RAM while preserving exact page state; automatically skips any window playing audio or video.</description>
+    </key>
+    <key name="webapp-freeze-grace-seconds" type="i">
+      <range min="2" max="300"/><default>8</default>
+      <summary>Grace delay (seconds) before freezing an inactive workspace webapp</summary>
+    </key>
+    <key name="pulse-close-on-desktop-switch-enabled" type="b">
+      <default>true</default>
+      <summary>Close silent PULSE browser windows when switching to BASE desktop</summary>
+      <description>Closes non-media PULSE news windows when leaving PULSE to free RAM immediately; restores scroll position and active tab when returning.</description>
+    </key>
+    <key name="overview-desktop-isolation-enabled" type="b">
+      <default>true</default>
+      <summary>Isolate Activities Overview to active J_OS desktop</summary>
+      <description>Hides inactive J_OS desktop windows from the top-left Activities hot corner even if a background media player stays alive to stream audio.</description>
+    </key>
+    <key name="clock-calendar-enabled" type="b">
+      <default>true</default>
+      <summary>Bottom-right Clock and Calendar widget (prot04)</summary>
+      <description>Display the bottom-right digital clock, date, timer, countdown, calendar, and world clock widget on the desktop surface.</description>
+    </key>
+    <key name="clock-use-24h" type="b">
+      <default>false</default>
+      <summary>Use 24-hour clock format</summary>
+    </key>
+    <key name="clock-show-seconds" type="b">
+      <default>false</default>
+      <summary>Display seconds in desktop clock</summary>
+    </key>
+    <key name="control-center-enabled" type="b">
+      <default>true</default>
+      <summary>Bottom-center J_OS Control Center widget (prot04)</summary>
+      <description>Display the bottom-center Control Center launcher (Memory Manager, Network Manager, System Debugger) on the desktop surface.</description>
+    </key>
+    <key name="desktop-scoped-windows-enabled" type="b">
+      <default>false</default>
+      <summary>Scope normal application windows to their J_OS desktop (prot04)</summary>
+      <description>Optional non-destructive window scoping: minimizes user application windows belonging to the inactive J_OS desktop on BASE/PULSE switch and restores them on return without terminating any process.</description>
+    </key>
+    <key name="desktop-scope-exempt-apps" type="s">
+      <default>''</default>
+      <summary>Apps exempt from J_OS desktop scoping (comma-separated desktop IDs or WM classes)</summary>
+    </key>
+    <key name="desktop-app-groups-enabled" type="b">
+      <default>true</default>
+      <summary>Desktop Application Groups on BASE Workspace 4 only</summary>
+      <description>Enables native-style customizable application shortcut groups directly on the desktop exclusively on J_OS BASE Workspace 4 (never affects BASE WS1–WS3, PULSE, or native GNOME app-folders).</description>
+    </key>
+    <key name="gcal-sync-enabled" type="b">
+      <default>false</default>
+      <summary>Enable Google Calendar synchronization (prot04)</summary>
+      <description>Synchronize selected Google Calendars with the J_OS Calendar widget using secure OAuth 2.0 + PKCE stored in GNOME Keyring.</description>
+    </key>
+    <key name="gcal-sync-interval-minutes" type="i">
+      <range min="5" max="240"/><default>15</default>
+      <summary>Google Calendar background sync interval (minutes)</summary>
+    </key>
+    <key name="gcal-selected-calendars" type="s">
+      <default>'[]'</default>
+      <summary>Selected Google Calendar IDs (JSON array)</summary>
+    </key>
+    <key name="gcal-account-email" type="s">
+      <default>''</default>
+      <summary>Connected Google Calendar account label (display only; tokens stored in GNOME Keyring)</summary>
+    </key>
+    <key name="gcal-last-sync-status" type="s">
+      <default>''</default>
+      <summary>Last Google Calendar synchronization status message</summary>
+    </key>
+  </schema>
+</schemalist>

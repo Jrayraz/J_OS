@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Desktop Onboarding Wizard
+Comment=Guides first-login Chrome, Chrome Beta, and Workspace 1 and 2 webapp setup
+Exec=/usr/bin/j-os-onboard --auto --delay 3
+OnlyShowIn=GNOME;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

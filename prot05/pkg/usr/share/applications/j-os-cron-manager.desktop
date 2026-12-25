@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Cron Manager
+Comment=View, create, edit, enable, disable, and safely back up scheduled cron jobs
+Exec=/usr/bin/j-os-cron-manager --tab user
+Icon=alarm-symbolic
+Terminal=false
+Categories=System;
+StartupWMClass=org.jos.CronManager
+Actions=UserCron;SystemCron;NewJob;
+
+[Desktop Action UserCron]
+Name=User Crontab
+Exec=/usr/bin/j-os-cron-manager --tab user
+
+[Desktop Action SystemCron]
+Name=System & Root Cron
+Exec=/usr/bin/j-os-cron-manager --tab system
+
+[Desktop Action NewJob]
+Name=Create New Cron Job
+Exec=/usr/bin/j-os-cron-manager --tab new

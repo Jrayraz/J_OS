@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Systemd Manager
+Comment=Manage system (root) and user systemd services, status, and unit logs
+Exec=/usr/bin/j-os-systemd-manager --tab system
+Icon=system-run
+Terminal=false
+Categories=System;
+StartupWMClass=org.jos.SystemdManager
+Actions=SystemServices;UserServices;FailedServices;
+
+[Desktop Action SystemServices]
+Name=System Services (root)
+Exec=/usr/bin/j-os-systemd-manager --tab system
+
+[Desktop Action UserServices]
+Name=User Services
+Exec=/usr/bin/j-os-systemd-manager --tab user
+
+[Desktop Action FailedServices]
+Name=Failed Services
+Exec=/usr/bin/j-os-systemd-manager --tab failed

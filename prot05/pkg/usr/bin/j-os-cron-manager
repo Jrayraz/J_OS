@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+USER_HELPER="$HOME/.local/share/gnome-shell/extensions/jonathan-desktop@j-os/cron-manager-helper.py"
+SYS_HELPER="/usr/share/gnome-shell/extensions/jonathan-desktop@j-os/cron-manager-helper.py"
+
+if [[ -f "$USER_HELPER" && ( ! -f "$SYS_HELPER" || "$USER_HELPER" -nt "$SYS_HELPER" ) ]]; then
+    exec /usr/bin/python3 "$USER_HELPER" "$@"
+elif [[ -f "$SYS_HELPER" ]]; then
+    exec /usr/bin/python3 "$SYS_HELPER" "$@"
+else
+    echo "j-os-cron-manager: cron-manager-helper.py not found" >&2
+    exit 1
+fi

@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Memory Manager
+Comment=Interactive process tree, RAM/Swap/PSI monitor, and kernel cgroup v2 memory controls
+Exec=/usr/bin/j-os-memory-manager --tab processes
+Icon=utilities-system-monitor
+Terminal=false
+Categories=System;Monitor;
+StartupWMClass=org.jos.MemoryManager
+Actions=Processes;Kernel;
+
+[Desktop Action Processes]
+Name=Process & Memory Tree
+Exec=/usr/bin/j-os-memory-manager --tab processes
+
+[Desktop Action Kernel]
+Name=Kernel Memory & Cgroup Controls
+Exec=/usr/bin/j-os-memory-manager --tab kernel

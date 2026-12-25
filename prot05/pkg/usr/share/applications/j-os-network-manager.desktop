@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Network Manager
+Comment=Active process connections, per-cgroup nftables controls, listening ports & Python server runner
+Exec=/usr/bin/j-os-network-manager --tab connections
+Icon=preferences-system-network
+Terminal=false
+Categories=System;Network;Monitor;
+StartupWMClass=org.jos.NetworkManager
+Actions=Connections;Ports;Servers;
+
+[Desktop Action Connections]
+Name=Active Connections
+Exec=/usr/bin/j-os-network-manager --tab connections
+
+[Desktop Action Ports]
+Name=Listening Ports & Firewall
+Exec=/usr/bin/j-os-network-manager --tab ports
+
+[Desktop Action Servers]
+Name=Python Server Manager
+Exec=/usr/bin/j-os-network-manager --tab servers

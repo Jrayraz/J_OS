@@ -7,6 +7,10 @@
 #   ./restore-isos.sh --prot01   # restores J_OS-stable-Prot01-amd64.iso only
 #   ./restore-isos.sh --prot02   # restores J_OS-prot02/J_OS-prot02-amd64.iso only
 #   ./restore-isos.sh --ubuntu   # downloads vm/iso/ubuntu-26.04.1-desktop-amd64.iso only
+#   ./restore-isos.sh --build-latest
+#                                # restores Prot01 base ISO and re-bakes a bootable ISO
+#                                # with the newest .deb (prot05/jos_prot05.deb) via
+#                                # J_OS-prot02/bake-prot02-iso.py (requires sudo)
 
 set -Eeuo pipefail
 
@@ -26,6 +30,7 @@ UBUNTU_SHA="601e30fbf5d97759367c632e2c33630665039b7e2158fd068403da3ccf1bda1f"
 DO_PROT01=0
 DO_PROT02=0
 DO_UBUNTU=0
+DO_BUILD_LATEST=0
 
 if [[ $# -eq 0 ]]; then
     DO_PROT01=1; DO_PROT02=1; DO_UBUNTU=1
@@ -36,7 +41,8 @@ else
             --prot01) DO_PROT01=1 ;;
             --prot02) DO_PROT02=1 ;;
             --ubuntu) DO_UBUNTU=1 ;;
-            *) echo "Usage: $0 [--all|--prot01|--prot02|--ubuntu]" >&2; exit 2 ;;
+            --build-latest) DO_PROT01=1; DO_BUILD_LATEST=1 ;;
+            *) echo "Usage: $0 [--all|--prot01|--prot02|--ubuntu|--build-latest]" >&2; exit 2 ;;
         esac
     done
 fi
@@ -94,3 +100,13 @@ if [[ "$DO_UBUNTU" -eq 1 ]]; then
 fi
 
 echo "=== All requested ISOs restored and verified ==="
+
+if [[ "$DO_BUILD_LATEST" -eq 1 ]]; then
+    LATEST_DEB="$ROOT_DIR/prot05/jos_prot05.deb"
+    LATEST_ISO="$ROOT_DIR/prot05/J_OS-prot05-amd64.iso"
+    echo "=== Re-baking bootable J_OS ISO with newest deb ($LATEST_DEB) ==="
+    sudo python3 "$ROOT_DIR/J_OS-prot02/bake-prot02-iso.py" \
+        --source-iso "$PROT01_OUT" \
+        --deb "$LATEST_DEB" \
+        --output "$LATEST_ISO"
+fi

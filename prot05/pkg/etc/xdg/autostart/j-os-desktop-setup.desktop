@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Desktop First-Run Setup
+Comment=Configures J_OS GNOME Shell extension, workspaces, and dock settings
+Exec=/usr/bin/j-os-apply-user-config
+OnlyShowIn=GNOME;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

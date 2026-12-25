@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Privileged helper for J_OS System Update (invoked on demand via pkexec).
+
+Uses strict allowlisted actions and argv-only subprocess execution (never shell=True)
+with DEBIAN_FRONTEND=noninteractive and real-time line-buffered output streaming.
+"""
+
+import os
+import shutil
+import subprocess
+import sys
+
+ENV = dict(os.environ)
+ENV["DEBIAN_FRONTEND"] = "noninteractive"
+ENV["NEEDRESTART_MODE"] = "l"  # list only; never forcefully kill desktop session services
+ENV["LANG"] = ENV.get("LANG", "C.UTF-8")
+
+
+def run_step(title: str, cmd: list[str]) -> int:
+    print(f"\n=== {title} ===", flush=True)
+    print(f"$ {' '.join(cmd)}", flush=True)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env=ENV,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+    rc = proc.wait()
+    print(f"--- Exit code: {rc} ---", flush=True)
+    return rc
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: j-os-update-ctl <apt-update|apt-upgrade|apt-dep-upgrade|apt-full-upgrade|dpkg-configure|snap-refresh|safe-all>", file=sys.stderr)
+        return 2
+
+    action = sys.argv[1].strip()
+
+    dpkg_opts = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"]
+
+    if action == "apt-update":
+        return run_step("Refreshing APT Package Indexes", ["/usr/bin/apt-get", "update"])
+
+    if action == "apt-upgrade":
+        return run_step("Upgrading Installed APT Packages", ["/usr/bin/apt-get", *dpkg_opts, "upgrade", "-y"])
+
+    if action == "apt-dep-upgrade":
+        return run_step(
+            "Upgrading APT Packages (With New Dependencies, No Removals)",
+            ["/usr/bin/apt-get", *dpkg_opts, "upgrade", "--with-new-pkgs", "-y"],
+        )
+
+    if action == "apt-full-upgrade":
+        return run_step(
+            "Running Full APT Dependency Upgrade (full-upgrade)",
+            ["/usr/bin/apt-get", *dpkg_opts, "full-upgrade", "-y"],
+        )
+
+    if action == "dpkg-configure":
+        rc1 = run_step("Completing Pending DPKG Configuration", ["/usr/bin/dpkg", "--force-confdef", "--force-confold", "--configure", "-a"])
+        rc2 = run_step("Repairing Broken APT Dependencies", ["/usr/bin/apt-get", *dpkg_opts, "-f", "install", "-y"])
+        return rc1 if rc1 != 0 else rc2
+
+    if action == "snap-refresh":
+        snap_bin = shutil.which("snap") or "/usr/bin/snap"
+        if not os.path.isfile(snap_bin):
+            print("Snap is not installed on this system.", file=sys.stderr)
+            return 1
+        return run_step("Refreshing Installed Snap Packages", [snap_bin, "refresh"])
+
+    if action == "safe-all":
+        # Safe end-to-end pipeline: pending dpkg -> apt update -> apt upgrade --with-new-pkgs -> snap refresh (if installed)
+        audit = subprocess.run(["/usr/bin/dpkg", "--audit"], capture_output=True, text=True)
+        if audit.returncode != 0 or (audit.stdout + audit.stderr).strip():
+            rc = run_step("Completing Pending DPKG Configuration", ["/usr/bin/dpkg", "--force-confdef", "--force-confold", "--configure", "-a"])
+            if rc != 0:
+                return rc
+        rc = run_step("Refreshing APT Package Indexes", ["/usr/bin/apt-get", "update"])
+        if rc != 0:
+            return rc
+        rc = run_step(
+            "Upgrading Installed APT Packages (+ Safe New Dependencies)",
+            ["/usr/bin/apt-get", *dpkg_opts, "upgrade", "--with-new-pkgs", "-y"],
+        )
+        if rc != 0:
+            return rc
+        snap_bin = shutil.which("snap") or "/usr/bin/snap"
+        if os.path.isfile(snap_bin):
+            rc = run_step("Refreshing Installed Snap Packages", [snap_bin, "refresh"])
+            if rc != 0:
+                return rc
+        print("\nAll safe system updates completed cleanly.", flush=True)
+        return 0
+
+    print(f"Unsupported action: {action}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

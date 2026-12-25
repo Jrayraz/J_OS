@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+"""J_OS media-guarded cgroup v2 memory reclaim controller (no cgroup.freeze).
+
+Uses live Linux cgroup v2 `memory.reclaim` WITHOUT `cgroup.freeze=1`, so
+Chrome / Chrome Beta main browser processes stay responsive to SingletonSocket
+(external `xdg-open` links), Wayland pings, and clean shutdown (zero trapped
+frozen orphan process trees), while still reclaiming cold RAM pages to swap.
+
+Subcommands:
+  reclaim <cgroup_dir> [token_file expected_token]
+  freeze-reclaim <cgroup_dir> [token_file expected_token]   (alias for reclaim)
+      Checks PipeWire (pw-dump, including client.id PID resolution & Input/Output
+      audio/video streams) AND MPRIS D-Bus for any active media belonging to
+      processes inside <cgroup_dir>.
+      - Exits 10 if media is actively playing (or if media probe timed out — fail-safe).
+      - Exits 11 if the slot became active again (token mismatch — race guard).
+      - Otherwise requests kernel `memory.reclaim` in bounded chunks above a
+        minimum memory floor (64 MiB) while leaving `cgroup.freeze` at 0.
+
+  unfreeze <cgroup_dir>
+      Ensures `cgroup.freeze = 0` on <cgroup_dir> (safety/migration helper).
+
+  unfreeze-all
+      Safety sweep: sets `cgroup.freeze = 0` on all user `jos-*.scope` and
+      Chrome scopes under the current user's systemd app.slice.
+
+  check-media <cgroup_dir>
+      Exits 0 if NO active media is playing in <cgroup_dir>, exits 10 if media
+      IS actively playing (or probe failed/timed out — fail-safe).
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+EXIT_OK = 0
+EXIT_MEDIA_ACTIVE = 10
+EXIT_ABORTED_ACTIVE = 11
+EXIT_UNSAFE_CGROUP = 12
+
+MIN_KEEP_BYTES = 64 * 1024 * 1024   # Never reclaim below 64 MiB working set
+MIN_RECLAIM_STEP = 16 * 1024 * 1024 # Skip tiny <16 MiB no-op reclaims
+MAX_RECLAIM_SECONDS = 4.0           # Cap wall-clock time under heavy swap pressure
+
+ALLOWED_SCOPE_PREFIXES = (
+    'jos-webapp-',
+    'jos-chrome-',
+    'jos-pulse-',
+    'app-com.google.Chrome',
+    'app-org.chromium.Chromium',
+    'app-com.microsoft.Edge',
+    'app-gnome-google\\x2dchrome',
+    'app-gnome-microsoft\\x2dedge',
+    'app-gnome-jos\\x2d',
+)
+
+
+def norm_cgroup_path(raw: str) -> str:
+    p = os.path.realpath(raw.strip())
+    if not p.startswith('/sys/fs/cgroup/'):
+        return ''
+    return p
+
+
+def is_safe_app_scope(cg_dir: str) -> bool:
+    """Only allow dedicated per-app systemd scopes — never session/shell slices."""
+    if not cg_dir or not os.path.isdir(cg_dir):
+        return False
+    base = os.path.basename(cg_dir)
+    if not base.endswith('.scope'):
+        return False
+    if not any(base.startswith(pfx) for pfx in ALLOWED_SCOPE_PREFIXES):
+        return False
+    try:
+        with open('/proc/self/cgroup', 'r', encoding='utf-8') as f:
+            self_rel = f.read().strip().split(':')[-1]
+        if os.path.realpath('/sys/fs/cgroup' + self_rel) == cg_dir:
+            return False
+    except OSError:
+        pass
+    return os.access(os.path.join(cg_dir, 'memory.reclaim'), os.W_OK)
+
+
+def read_cgroup_pids(cg_dir: str) -> set[int]:
+    """Read PIDs in cg_dir and any nested child cgroups."""
+    pids: set[int] = set()
+    try:
+        for root, _dirs, files in os.walk(cg_dir):
+            if 'cgroup.procs' not in files:
+                continue
+            try:
+                with open(os.path.join(root, 'cgroup.procs'), 'r', encoding='utf-8') as f:
+                    for line in f:
+                        s = line.strip()
+                        if s.isdigit():
+                            pids.add(int(s))
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return pids
+
+
+def pid_in_cgroup(pid: int, cg_dir: str) -> bool:
+    prefix = cg_dir.rstrip('/') + '/'
+    try:
+        with open(f'/proc/{pid}/cgroup', 'r', encoding='utf-8') as f:
+            for line in f:
+                parts = line.strip().split(':', 2)
+                if len(parts) == 3:
+                    rel = parts[2]
+                    real = os.path.realpath('/sys/fs/cgroup' + rel)
+                    if real == cg_dir or real.startswith(prefix):
+                        return True
+    except OSError:
+        pass
+    return False
+
+
+def has_active_pipewire_media(cg_dir: str, cg_pids: set[int]) -> bool:
+    """Return True if ANY running PipeWire audio/video stream belongs to cg_dir.
+    Fails SAFE (returns True) on pw-dump timeout so heavy load never kills live media.
+    """
+    try:
+        out = subprocess.check_output(['pw-dump'], text=True, timeout=2.5, stderr=subprocess.DEVNULL)
+        objs = json.loads(out)
+    except FileNotFoundError:
+        # PipeWire not installed on this system
+        return False
+    except subprocess.TimeoutExpired:
+        # Fail-safe: under heavy CPU load, do not assume silence on timeout
+        return True
+    except Exception:
+        return True
+
+    # Build client_id -> pid map because some PipeWire nodes only carry client.id
+    client_pids: dict[int, int] = {}
+    for obj in objs:
+        if obj.get('type') != 'PipeWire:Interface:Client':
+            continue
+        cid = obj.get('id')
+        props = (obj.get('info') or {}).get('props') or {}
+        raw_pid = props.get('application.process.id')
+        try:
+            if cid is not None and raw_pid is not None:
+                client_pids[int(cid)] = int(raw_pid)
+        except (TypeError, ValueError):
+            continue
+
+    for obj in objs:
+        if obj.get('type') != 'PipeWire:Interface:Node':
+            continue
+        info = obj.get('info') or {}
+        state = str(info.get('state') or '').lower()
+        if state != 'running':
+            continue
+        props = info.get('props') or {}
+        mclass = str(props.get('media.class') or '')
+        if not (
+            mclass.startswith('Stream/Output/Audio')
+            or mclass.startswith('Stream/Output/Video')
+            or mclass.startswith('Stream/Input/Audio')
+        ):
+            continue
+        raw_pid = props.get('application.process.id')
+        pid = None
+        try:
+            if raw_pid is not None:
+                pid = int(raw_pid)
+        except (TypeError, ValueError):
+            pid = None
+        if pid is None:
+            try:
+                cid = props.get('client.id')
+                if cid is not None:
+                    pid = client_pids.get(int(cid))
+            except (TypeError, ValueError):
+                pid = None
+        if pid is None:
+            continue
+        if pid in cg_pids or pid_in_cgroup(pid, cg_dir):
+            return True
+    return False
+
+
+def has_active_mpris_media(cg_dir: str, cg_pids: set[int]) -> bool:
+    """Return True if any MPRIS player owned by a PID in cg_dir has PlaybackStatus == Playing.
+    Fails SAFE (returns True) on busctl timeout.
+    """
+    if not cg_pids:
+        return False
+    try:
+        bus_list = subprocess.check_output(
+            ['busctl', '--user', 'list', '--no-legend'],
+            text=True,
+            timeout=2.0,
+            stderr=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        return False
+    except subprocess.TimeoutExpired:
+        return True
+    except Exception:
+        return False
+
+    for line in bus_list.splitlines():
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        name = parts[0]
+        if not name.startswith('org.mpris.MediaPlayer2.'):
+            continue
+        matched_pid = None
+        if parts[1].isdigit():
+            p = int(parts[1])
+            if p in cg_pids or pid_in_cgroup(p, cg_dir):
+                matched_pid = p
+        if matched_pid is None:
+            m = re.search(r'instance(\d+)', name)
+            if m:
+                p = int(m.group(1))
+                if p in cg_pids or pid_in_cgroup(p, cg_dir):
+                    matched_pid = p
+        if matched_pid is None:
+            continue
+        try:
+            prop = subprocess.check_output(
+                [
+                    'busctl', '--user', 'get-property',
+                    name, '/org/mpris/MediaPlayer2',
+                    'org.mpris.MediaPlayer2.Player', 'PlaybackStatus',
+                ],
+                text=True,
+                timeout=1.5,
+                stderr=subprocess.DEVNULL,
+            )
+            if '"Playing"' in prop:
+                return True
+        except subprocess.TimeoutExpired:
+            return True
+        except Exception:
+            continue
+    return False
+
+
+def is_media_active(cg_dir: str) -> bool:
+    cg_pids = read_cgroup_pids(cg_dir)
+    if not cg_pids:
+        return False
+    if has_active_pipewire_media(cg_dir, cg_pids):
+        return True
+    if has_active_mpris_media(cg_dir, cg_pids):
+        return True
+    return False
+
+
+def token_still_matches(token_file: str, expected_token: str) -> bool:
+    if not token_file or not expected_token:
+        return True
+    try:
+        with open(token_file, 'r', encoding='utf-8') as f:
+            return f.read().strip() == expected_token.strip()
+    except OSError:
+        return False
+
+
+def write_text(path: str, value: str) -> bool:
+    try:
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(value)
+        return True
+    except OSError:
+        return False
+
+
+def compute_reclaim_target(cur_bytes: int) -> int:
+    """Keep at least max(64 MiB, 25% of current) resident so repeated passes never thrash swap."""
+    keep = max(MIN_KEEP_BYTES, int(cur_bytes * 0.25))
+    target = max(0, cur_bytes - keep)
+    return target if target >= MIN_RECLAIM_STEP else 0
+
+
+def reclaim_cgroup_memory(cg_dir: str, token_file: str, expected_token: str) -> None:
+    reclaim_path = os.path.join(cg_dir, 'memory.reclaim')
+    current_path = os.path.join(cg_dir, 'memory.current')
+    if not os.access(reclaim_path, os.W_OK):
+        return
+    try:
+        with open(current_path, 'r', encoding='utf-8') as f:
+            cur_bytes = int(f.read().strip())
+    except (OSError, ValueError):
+        return
+
+    target = compute_reclaim_target(cur_bytes)
+    if target <= 0:
+        return
+
+    chunk = max(32 * 1024 * 1024, min(96 * 1024 * 1024, target // 4 or 32 * 1024 * 1024))
+    reclaimed = 0
+    started = time.monotonic()
+    while reclaimed < target:
+        if not token_still_matches(token_file, expected_token):
+            return
+        if time.monotonic() - started >= MAX_RECLAIM_SECONDS:
+            return
+        step = min(chunk, target - reclaimed)
+        try:
+            with open(reclaim_path, 'w', encoding='utf-8') as f:
+                f.write(str(step))
+        except OSError:
+            # EAGAIN / ENOSPC (swap full) — stop reclaiming gracefully
+            break
+        reclaimed += step
+
+
+def cmd_reclaim(args: list[str]) -> int:
+    if not args:
+        return 2
+    cg_dir = norm_cgroup_path(args[0])
+    token_file = args[1] if len(args) >= 3 else ''
+    expected_token = args[2] if len(args) >= 3 else ''
+
+    if not is_safe_app_scope(cg_dir):
+        return EXIT_UNSAFE_CGROUP
+    if not token_still_matches(token_file, expected_token):
+        return EXIT_ABORTED_ACTIVE
+    if is_media_active(cg_dir):
+        return EXIT_MEDIA_ACTIVE
+    if not token_still_matches(token_file, expected_token):
+        return EXIT_ABORTED_ACTIVE
+
+    # Guarantee scope stays unfrozen (never deadlock SingletonSocket or trap children)
+    write_text(os.path.join(cg_dir, 'cgroup.freeze'), '0')
+
+    reclaim_cgroup_memory(cg_dir, token_file, expected_token)
+    return EXIT_OK
+
+
+def cmd_unfreeze(args: list[str]) -> int:
+    if not args:
+        return 2
+    cg_dir = norm_cgroup_path(args[0])
+    if cg_dir and os.path.exists(os.path.join(cg_dir, 'cgroup.freeze')):
+        write_text(os.path.join(cg_dir, 'cgroup.freeze'), '0')
+    return EXIT_OK
+
+
+def cmd_unfreeze_all() -> int:
+    uid = os.getuid()
+    app_slice = f'/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/app.slice'
+    if not os.path.isdir(app_slice):
+        return EXIT_OK
+    for entry in os.listdir(app_slice):
+        full = os.path.join(app_slice, entry)
+        if os.path.isdir(full) and os.path.exists(os.path.join(full, 'cgroup.freeze')):
+            base = os.path.basename(full)
+            if base.endswith('.scope') and any(base.startswith(p) for p in ALLOWED_SCOPE_PREFIXES):
+                write_text(os.path.join(full, 'cgroup.freeze'), '0')
+    return EXIT_OK
+
+
+def cmd_check_media(args: list[str]) -> int:
+    if not args:
+        return 2
+    cg_dir = norm_cgroup_path(args[0])
+    if not cg_dir or not os.path.isdir(cg_dir):
+        return EXIT_OK
+    return EXIT_MEDIA_ACTIVE if is_media_active(cg_dir) else EXIT_OK
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        return 2
+    cmd = sys.argv[1]
+    rest = sys.argv[2:]
+    if cmd in ('reclaim', 'freeze-reclaim'):
+        return cmd_reclaim(rest)
+    if cmd == 'unfreeze':
+        return cmd_unfreeze(rest)
+    if cmd == 'unfreeze-all':
+        return cmd_unfreeze_all()
+    if cmd == 'check-media':
+        return cmd_check_media(rest)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

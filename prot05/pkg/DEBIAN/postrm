@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+if [[ "${1:-}" == "remove" || "${1:-}" == "purge" ]]; then
+    PROFILE="/etc/dconf/profile/user"
+    if [[ -f "$PROFILE" ]] && grep -Fxq "system-db:jos" "$PROFILE"; then
+        tmp_prof="$(mktemp /etc/dconf/profile/.user.jos.XXXXXX)"
+        grep -Fxv "system-db:jos" "$PROFILE" > "$tmp_prof" || true
+        if [[ "$(tr -d ' \t\r\n' < "$tmp_prof")" == "user-db:usersystem-db:ibus" ]] || [[ ! -s "$tmp_prof" ]]; then
+            rm -f "$tmp_prof" "$PROFILE"
+        else
+            chmod 0644 "$tmp_prof"
+            mv "$tmp_prof" "$PROFILE"
+        fi
+    fi
+    rm -f /etc/dconf/db/jos
+    if command -v dconf >/dev/null 2>&1; then
+        dconf update || true
+    fi
+    if command -v glib-compile-schemas >/dev/null 2>&1; then
+        glib-compile-schemas /usr/share/glib-2.0/schemas || true
+    fi
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database -q /usr/share/applications || true
+    fi
+    # NOTE: User data under ~/.local/share/j-os/ (calendar DB, snapshots, scratch notes,
+    # saved debugger searches, Python server definitions) is intentionally preserved.
+fi
