@@ -22,8 +22,9 @@ export class OverviewDesktopIsolation {
      * @param {object} opts
      * @param {(metaWin: Meta.Window) => boolean} opts.shouldHideInOverview
      */
-    constructor({shouldHideInOverview}) {
+    constructor({shouldHideInOverview, shouldHideFromGridAndSwitcher = null}) {
         this._shouldHide = shouldHideInOverview;
+        this._shouldHideGrid = shouldHideFromGridAndSwitcher;
         this._patches = [];
         this._destroyed = false;
 
@@ -36,12 +37,21 @@ export class OverviewDesktopIsolation {
                 return false;
             }
         };
+        const hideGridOrSwitcher = metaWin => {
+            if (hideCheck(metaWin)) return true;
+            if (self._destroyed || !metaWin || !self._shouldHideGrid) return false;
+            try {
+                return Boolean(self._shouldHideGrid(metaWin));
+            } catch (_) {
+                return false;
+            }
+        };
 
         // 1. Activities Overview main window grid (`metaWin` is Meta.Window)
         this._patch(Workspace.Workspace?.prototype, '_isOverviewWindow', orig => function (metaWin) {
             if (!orig.call(this, metaWin))
                 return false;
-            return !hideCheck(metaWin);
+            return !hideGridOrSwitcher(metaWin);
         });
 
         // 2. Activities Overview top workspace thumbnails (`win` is Meta.WindowActor!)
@@ -55,19 +65,19 @@ export class OverviewDesktopIsolation {
         // 3. Alt+Tab Window Switcher (`switch-windows`)
         this._patch(AltTab.WindowSwitcherPopup?.prototype, '_getWindowList', orig => function (...args) {
             const list = orig.call(this, ...args) ?? [];
-            return list.filter(w => !hideCheck(w));
+            return list.filter(w => !hideGridOrSwitcher(w));
         });
 
         // 4. Alt+Esc Window Cycler (`cycle-windows`)
         this._patch(AltTab.WindowCyclerPopup?.prototype, '_getWindows', orig => function (...args) {
             const list = orig.call(this, ...args) ?? [];
-            return list.filter(w => !hideCheck(w));
+            return list.filter(w => !hideGridOrSwitcher(w));
         });
 
         // 5. Alt+~ Same-app Group Cycler (`cycle-group`)
         this._patch(AltTab.GroupCyclerPopup?.prototype, '_getWindows', orig => function (...args) {
             const list = orig.call(this, ...args) ?? [];
-            return list.filter(w => !hideCheck(w));
+            return list.filter(w => !hideGridOrSwitcher(w));
         });
 
         // 6. Alt+Tab App Switcher (`switch-applications`)
@@ -78,7 +88,7 @@ export class OverviewDesktopIsolation {
                     for (let i = 0; i < this._items.length; i++) {
                         const icon = this._items[i];
                         if (!Array.isArray(icon?.cachedWindows)) continue;
-                        icon.cachedWindows = icon.cachedWindows.filter(w => !hideCheck(w));
+                        icon.cachedWindows = icon.cachedWindows.filter(w => !hideGridOrSwitcher(w));
                         if (icon.cachedWindows.length === 0) {
                             toRemove.push(icon.app);
                         } else if (icon.cachedWindows.length === 1 && this._switcherList._arrows?.[i]) {

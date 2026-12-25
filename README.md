@@ -30,9 +30,9 @@ Custom **Ubuntu 26.04.1 LTS (GNOME Shell 50 / Mutter 18)** desktop environment f
     - **Workspace 3**: Local news
     - **Workspace 4**: 5-tab custom topic news reader (1 tab per topic, keyboard shortcuts `1`–`5`)
 
-### Prot03 / Prot04 / Prot05 Additions (`prot05/jos_prot05.deb` / `j-os-desktop 2.2.11-prot05`)
+### Prot03 / Prot04 / Prot05 Additions (`prot05/jos_prot05.deb` / `j-os-desktop 2.2.12-prot05`)
 - **BASE Workspaces 3 & 4**:
-  - **Workspace 3**: Persistent full-area Microsoft Edge (Suno + Copilot sidebar with safe virtual-keyboard injection) or Chrome, plus optional Ubuntu Dock click-to-focus.
+  - **Workspace 3 (Locked System Workspace)**: Persistent, flush-maximized Microsoft Edge (Suno + Copilot sidebar with safe virtual-keyboard injection) integrated as a native J_OS system surface — dropped from Ubuntu Dash/Dock and Overview/Alt+Tab window grid, protected from accidental close/minimize/unmaximize by a `WS3 · SYSTEM` lock cap (click for Copilot toggle, Startup Page, Re-lock Surface, or WS3 Settings), with self-healing relaunch if closed.
   - **Workspace 4**: Classic Ubuntu/GNOME desktop (DING) enhanced with **Desktop Application Groups** (strictly isolated to BASE WS4 — pointer-capture left-click open & drag-to-reposition, Desktop-to-Group drag-and-drop, non-destructive `~/Desktop/.hidden` duplicate hiding).
 - **Bottom-Right Clock, Alarm & Calendar Widget**:
   - Live digital clock + date + 6 navigation chips (**Alarm**, **Timer**, **Countdown**, **Calendar**, **Clock**, **World**).
@@ -50,14 +50,12 @@ Custom **Ubuntu 26.04.1 LTS (GNOME Shell 50 / Mutter 18)** desktop environment f
 
 | Path | Description |
 |---|---|
-| `prot05/` | Latest Prot05 package tree (`pkg/`), `build-prot05.sh`, `jos_prot05.deb` (`2.2.11-prot05`), and `bug_prot05.txt`. |
-| `prot04-beta/` | Prot04 Beta package tree (`prot04-beta.deb` / `2.1.0-beta4`) preserved for history. |
-| `tmp/` | Prot03 package tree (`J_OS-prot03-all.deb` / `2.0.8`) preserved for history. |
-| `J_OS-prot02/` | Prot02 package tree (`J_OS-prot02-all.deb`) and the fast-layer ISO re-baker (`bake-prot02-iso.py`, updated to point to `prot05/jos_prot05.deb`). |
-| `j-os-desktop-2.0.7-pulse/` | Isolated `2.0.7` BASE + PULSE `.deb` workspace and helper installers. |
-| `j-os-desktop-2.0.6-base/` | Intact unmodified extraction of the verified Prot01 `2.0.6` `.deb`. |
-| `JOS_DEBS/` | Archived `.deb`s (`2.0.6` & `2.0.7`) and Chrome/setup scripts. |
+| `prot05/` | **Active canonical build** — Prot05 package tree (`pkg/`), `build-prot05.sh`, `jos_prot05.deb` (`2.2.12-prot05`), and `bug_prot05.txt`. |
+| `scripts/` | Active build, ISO, and QA tooling: `bake-jos-iso.py` (fast-layer ISO re-baker targeting `prot05/jos_prot05.deb`), `smoke-test-jos.sh` (post-install live session verification), and `journal-setup.sh`. |
+| `archive/` | Deprecated prototypes and historical releases (preserved, never deleted): `j-os-desktop-2.0.6-base/`, `j-os-desktop-2.0.7-pulse/`, `J_OS-prot02/`, `prot03/`, `prot04-beta/`, `JOS_DEBS/`, `debs/`, `docs/`, and `assets/`. |
 | `vm/` | QEMU/KVM UEFI OVMF VM launcher (`launch-ubuntu-vm.sh`) and config. |
+| `lte-sms-gui/` | Companion LTE SMS GUI tool (kept at top level for live desktop launcher compatibility). |
+| `sinowealth-mouse-ctrl/` | Companion Sinowealth Mouse Studio tool (kept at top level for live desktop launcher compatibility). |
 | `restore-isos.sh` | Downloads, reassembles, and SHA-256 verifies Prot01/Prot02/Ubuntu ISOs (and supports `--build-latest` to re-bake the newest Prot05 ISO locally). |
 | `j_os_history.db.enc` | AES-256-CBC (PBKDF2) encrypted SQLite archive of J_OS build & development history (unencrypted `.db` files are never committed). |
 | `build-history-db (1).py` | SQLite history database schema & ingestion builder. |
@@ -72,11 +70,18 @@ Custom **Ubuntu 26.04.1 LTS (GNOME Shell 50 / Mutter 18)** desktop environment f
 sudo apt update && sudo apt install -y ./prot05/jos_prot05.deb
 j-os-apply-user-config --force
 ```
-*(Log out and back in once if GNOME Shell was already running before installation.)*
+*(Log out and back in once if GNOME Shell was already running before installation, then run `./scripts/smoke-test-jos.sh` to verify the live session.)*
 
 ### Rebuild `jos_prot05.deb` from Source
 ```bash
 ./prot05/build-prot05.sh
+sudo apt install /tmp/jos_prot05.deb
+```
+*(Building also mirrors the `.deb` to `/tmp/jos_prot05.deb` with `0644` permissions so `apt` installs cleanly without the `_apt` sandbox notice.)*
+
+### Post-Install Live Smoke Test
+```bash
+./scripts/smoke-test-jos.sh
 ```
 
 ### Restore Base ISO & Rebuild Latest Bootable Prot05 ISO Locally
@@ -88,7 +93,7 @@ Because GitHub caps single release assets at 2 GiB, base ISOs are hosted on [Git
 
 # Or run the two steps manually:
 ./restore-isos.sh --prot01
-sudo python3 ./J_OS-prot02/bake-prot02-iso.py
+sudo python3 ./scripts/bake-jos-iso.py
 ```
 
 ### Spin Up a Test VM (QEMU/KVM + OVMF)

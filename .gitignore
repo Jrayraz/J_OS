@@ -8,7 +8,7 @@
 *.db.tmp*
 backups/
 prot05/backups/
-prot04-beta/backups/
+archive/prot04-beta/backups/
 !j_os_history.db.enc
 
 # Multi-GB ISOs (>100 MB GitHub limit) are hosted via GitHub Releases

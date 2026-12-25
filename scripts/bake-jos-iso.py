@@ -14,8 +14,8 @@ embedded J_OS .deb to the latest build (default: prot05/jos_prot05.deb):
      boot parameters into prot05/J_OS-prot05-amd64.iso (or --output).
 
 Usage:
-  sudo python3 J_OS-prot02/bake-prot02-iso.py
-  sudo python3 J_OS-prot02/bake-prot02-iso.py --deb prot05/jos_prot05.deb --output prot05/J_OS-prot05-amd64.iso
+  sudo python3 scripts/bake-jos-iso.py
+  sudo python3 scripts/bake-jos-iso.py --deb prot05/jos_prot05.deb --output prot05/J_OS-prot05-amd64.iso
 """
 
 import argparse
@@ -112,7 +112,7 @@ def main():
     output_iso = os.path.abspath(args.output)
 
     if os.geteuid() != 0:
-        sys.exit("ERROR: bake-prot02-iso.py must run as root (use sudo).")
+        sys.exit("ERROR: bake-jos-iso.py must run as root (use sudo).")
     if not os.path.isfile(source_iso):
         sys.exit(
             f"ERROR: Missing base source ISO: {source_iso}\n"

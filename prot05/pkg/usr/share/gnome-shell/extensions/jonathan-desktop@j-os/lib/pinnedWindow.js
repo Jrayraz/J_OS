@@ -43,6 +43,7 @@ export class PinnedWindow {
         name, match, launch, getRect,
         lock = false, autoShow = false, focusOnShow = true,
         workspaceIndex = null, onStateChanged = null, claim = null,
+        maximize = false, hardLock = false, preventMinimize = null,
     }) {
         this._name = name;
         this._match = match;
@@ -52,6 +53,9 @@ export class PinnedWindow {
         this._launch = launch;
         this._getRect = getRect;
         this._lock = lock;
+        this._maximize = Boolean(maximize);
+        this._hardLock = Boolean(hardLock);
+        this._preventMinimize = typeof preventMinimize === 'function' ? preventMinimize : null;
         this._autoShow = autoShow;
         this._focusOnShow = focusOnShow;
         this._workspaceIndex = workspaceIndex;
@@ -83,7 +87,14 @@ export class PinnedWindow {
         } catch (_) { /* ignore */ }
         if (lock) {
             this._displayIds.push(global.display.connect('grab-op-begin', (_d, win) => {
-                if (win && win === this._window) this._inGrab = true;
+                if (win && win === this._window) {
+                    if (this._hardLock) {
+                        this._inGrab = false;
+                        this._scheduleEnforce();
+                    } else {
+                        this._inGrab = true;
+                    }
+                }
             }));
             this._displayIds.push(global.display.connect('grab-op-end', (_d, win) => {
                 if (win && win === this._window) {
@@ -163,16 +174,33 @@ export class PinnedWindow {
 
     place() {
         const win = this._window;
-        const r = this._getRect?.();
-        if (!win || !r) return;
+        if (!win) return;
         try {
             this._ensureWorkspace(win);
             if (win.is_fullscreen?.()) win.unmake_fullscreen();
+            if (this._maximize) {
+                if (!win.is_maximized?.()) {
+                    try {
+                        win.maximize();
+                    } catch (_) {
+                        try {
+                            win.set_maximize_flags?.(
+                                Meta.MaximizeFlags.HORIZONTAL | Meta.MaximizeFlags.VERTICAL);
+                        } catch (_) {}
+                    }
+                }
+                return;
+            }
+            const r = this._getRect?.();
+            if (!r) return;
             if (win.get_maximize_flags?.() || win.is_maximized?.()) {
                 try {
                     win.unmaximize();
                 } catch (_) {
-                    try { win.set_unmaximize_flags?.(Meta.MaximizeFlags.BOTH); } catch (_) {}
+                    try {
+                        win.set_unmaximize_flags?.(
+                            Meta.MaximizeFlags.HORIZONTAL | Meta.MaximizeFlags.VERTICAL);
+                    } catch (_) {}
                 }
             }
             win.move_resize_frame(true, r.x, r.y, r.width, r.height);
@@ -337,10 +365,25 @@ export class PinnedWindow {
         console.warn(`[JonathanDesktop] ${this._name}: adopted "${win.get_title?.() ?? ''}" (${win.get_wm_class?.() ?? ''})`);
 
         this._windowIds.push(win.connect('unmanaged', () => this._forget(true)));
-        this._windowIds.push(win.connect('notify::minimized', () => this._onStateChanged?.(this)));
+        this._windowIds.push(win.connect('notify::minimized', () => {
+            if (!this._destroyed && this._window === win && win.minimized && this._preventMinimize?.()) {
+                this._idle(() => {
+                    if (this._destroyed || this._window !== win || !this._preventMinimize?.()) return;
+                    try { win.unminimize(); } catch (_) {}
+                    this.place();
+                });
+                return;
+            }
+            this._onStateChanged?.(this);
+        }));
         if (this._lock) {
             this._windowIds.push(win.connect('position-changed', () => this._scheduleEnforce()));
             this._windowIds.push(win.connect('size-changed', () => this._scheduleEnforce()));
+            if (this._maximize) {
+                for (const sig of ['notify::maximized-horizontally', 'notify::maximized-vertically', 'notify::fullscreen']) {
+                    try { this._windowIds.push(win.connect(sig, () => this._scheduleEnforce())); } catch (_) {}
+                }
+            }
             if (this._workspaceIndex !== null)
                 this._windowIds.push(win.connect('workspace-changed', () => this._scheduleEnforce()));
             // Cheap safety net (no subprocesses, just a rect compare every 10s).
@@ -396,11 +439,15 @@ export class PinnedWindow {
 
     _isCorrect() {
         const win = this._window;
-        const r = this._getRect?.();
-        if (!win || !r) return true;
-        if (win.minimized) return true;
+        if (!win) return true;
+        if (win.minimized) return !this._preventMinimize?.();
         if (this._workspaceIndex !== null && win.get_workspace?.()?.index() !== this._workspaceIndex)
             return false;
+        if (win.is_fullscreen?.()) return false;
+        if (this._maximize)
+            return Boolean(win.is_maximized?.());
+        const r = this._getRect?.();
+        if (!r) return true;
         const f = win.get_frame_rect();
         return Math.abs(f.x - r.x) <= GEOMETRY_TOLERANCE_PX &&
             Math.abs(f.y - r.y) <= GEOMETRY_TOLERANCE_PX &&

@@ -682,11 +682,23 @@ export default class JonathanDesktopExtension extends Extension {
             policy: this._policy,
             getRect: () => computeChromeBounds(this._layout),
             isBaseActive: () => this._activeDesktop === 'base',
+            getTheme: () => this._theme,
+            onOpenSettings: () => this.openPreferences(),
             onBeforeWake: win => {
                 this._rememberWindow('base-ws3-chrome', win);
                 this._resourceLifecycle?.wakeSlot('base-ws3-chrome', win);
             },
         });
+        // Drop the dedicated WS3 system browser from GNOME Dash favorites so it behaves
+        // as an embedded system workspace rather than a Dash/Dock app icon.
+        try {
+            const shellSettings = new Gio.Settings({schema_id: 'org.gnome.shell'});
+            const favs = shellSettings.get_strv('favorite-apps');
+            const targetId = String(this._policy?.chromeDesktopId ?? 'microsoft-edge.desktop').toLowerCase();
+            const filtered = favs.filter(id => String(id).toLowerCase() !== targetId);
+            if (filtered.length !== favs.length)
+                shellSettings.set_strv('favorite-apps', filtered);
+        } catch (_) { /* ignore */ }
         if (this._activeDesktop !== 'base') {
             this._chromeWorkspace.suspend();
         } else if (this._displayReady) {
@@ -953,6 +965,13 @@ export default class JonathanDesktopExtension extends Extension {
                         return this._isPulseWindow(win);
                     if (this._activeDesktop === 'pulse')
                         return this._isBaseManagedWindow(win);
+                    return false;
+                },
+                shouldHideFromGridAndSwitcher: win => {
+                    // Treat BASE WS3 Edge as a locked system workspace surface rather than
+                    // a closable/draggable Overview card or Alt+Tab floating app.
+                    if (this._activeDesktop === 'base' && this._policy?.chromeWorkspaceEnabled)
+                        return Boolean(this._chromeWorkspace?.ownsWindow?.(win));
                     return false;
                 },
             });
@@ -1375,6 +1394,7 @@ export default class JonathanDesktopExtension extends Extension {
         this._syncClockCalendar();
         this._classicWorkspace?.sync();
         this._desktopAppGroups?.sync();
+        this._chromeWorkspace?.syncSurfaceOverlay?.();
         this._relayout();
         this._updateWebappFrameVisibility();
 
@@ -1420,28 +1440,37 @@ export default class JonathanDesktopExtension extends Extension {
     }
 
     _syncDockFilter() {
-        const want = this._settings.get_boolean('hide-attached-dock-icons');
+        const hideWebapps = Boolean(this._settings?.get_boolean('hide-attached-dock-icons'));
+        const hideWs3Browser = Boolean(this._policy?.chromeWorkspaceEnabled);
+        const want = hideWebapps || hideWs3Browser;
         if (want && !this._dockFilter) {
             this._dockFilter = new DockFilter(() => {
-                if (!this._settings || !this._settings.get_boolean('hide-attached-dock-icons'))
+                if (!this._settings)
                     return [];
-                const baseSpecs = [
-                    {
-                        id: this._settings.get_string('center-app-id'),
-                        url: this._settings.get_string('center-app-url'),
-                        match: this._settings.get_string('center-app-match'),
-                    },
-                    {
-                        id: this._settings.get_string('workspace2-app-id'),
-                        url: this._settings.get_string('workspace2-app-url'),
-                        match: this._settings.get_string('workspace2-app-match'),
-                    },
-                ].filter(s => s.id || s.url || s.match);
-                const pulseSpecs = PULSE_SLOTS.map(s => ({
-                    id: s.stem,
-                    match: `${s.stem},chrome-127.0.0.1_17420`,
-                }));
-                return [...baseSpecs, ...pulseSpecs];
+                const specs = [];
+                if (this._settings.get_boolean('hide-attached-dock-icons')) {
+                    const baseSpecs = [
+                        {
+                            id: this._settings.get_string('center-app-id'),
+                            url: this._settings.get_string('center-app-url'),
+                            match: this._settings.get_string('center-app-match'),
+                        },
+                        {
+                            id: this._settings.get_string('workspace2-app-id'),
+                            url: this._settings.get_string('workspace2-app-url'),
+                            match: this._settings.get_string('workspace2-app-match'),
+                        },
+                    ].filter(s => s.id || s.url || s.match);
+                    const pulseSpecs = PULSE_SLOTS.map(s => ({
+                        id: s.stem,
+                        match: `${s.stem},chrome-127.0.0.1_17420`,
+                    }));
+                    specs.push(...baseSpecs, ...pulseSpecs);
+                }
+                // Drop BASE WS3 dedicated browser (e.g. Microsoft Edge) from Ubuntu Dock / Dash
+                if (this._policy?.chromeWorkspaceEnabled && this._policy?.chromeDesktopId)
+                    specs.push({id: this._policy.chromeDesktopId});
+                return specs;
             });
         } else if (!want && this._dockFilter) {
             this._dockFilter.destroy();
@@ -1483,6 +1512,7 @@ export default class JonathanDesktopExtension extends Extension {
         this._clockGlow?.set_style(
             `border: 2px solid ${this._theme.widgetGlowBorder}; box-shadow: 0 0 22px ${this._theme.widgetGlow};`);
         this._clockCalendar?.applyTheme(this._theme);
+        this._chromeWorkspace?.applyTheme?.();
         this._desktopAppGroups?.applyTheme();
         this._vitals?.applyTheme(this._theme);
         this._gear?.applyTheme(this._theme);
@@ -1664,6 +1694,7 @@ export default class JonathanDesktopExtension extends Extension {
                     key === 'ws3-browser-startup-url' || key === 'ws3-browser-open-copilot' ||
                     key === 'chrome-auto-recover-crash') {
                     this._syncChromeWorkspace();
+                    this._syncDockFilter();
                 }
                 if (key === 'chrome-dock-focus-enabled' || key === 'chrome-desktop-id') {
                     this._syncChromeDockFocus();

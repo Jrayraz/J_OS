@@ -45,9 +45,8 @@ chmod 0644 \
     "$PKG_DIR/usr/share/glib-2.0/schemas/$SCHEMA_XML"
 
 dpkg-deb --build --root-owner-group "$PKG_DIR" "$OUT_DEB"
-cp -f "$OUT_DEB" "$PROJECT_ROOT/jos_prot05.deb"
 cp -f "$OUT_DEB" "/tmp/jos_prot05.deb"
-chmod 0644 "$OUT_DEB" "$PROJECT_ROOT/jos_prot05.deb" "/tmp/jos_prot05.deb"
+chmod 0644 "$OUT_DEB" "/tmp/jos_prot05.deb"
 
 echo "Built packages:"
-sha256sum "$OUT_DEB" "$PROJECT_ROOT/jos_prot05.deb" "/tmp/jos_prot05.deb"
+sha256sum "$OUT_DEB" "/tmp/jos_prot05.deb"

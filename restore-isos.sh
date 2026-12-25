@@ -5,12 +5,12 @@
 # Usage:
 #   ./restore-isos.sh            # restores Prot01, Prot02, and Ubuntu 26.04.1 ISOs
 #   ./restore-isos.sh --prot01   # restores J_OS-stable-Prot01-amd64.iso only
-#   ./restore-isos.sh --prot02   # restores J_OS-prot02/J_OS-prot02-amd64.iso only
+#   ./restore-isos.sh --prot02   # restores archive/J_OS-prot02/J_OS-prot02-amd64.iso only
 #   ./restore-isos.sh --ubuntu   # downloads vm/iso/ubuntu-26.04.1-desktop-amd64.iso only
 #   ./restore-isos.sh --build-latest
 #                                # restores Prot01 base ISO and re-bakes a bootable ISO
 #                                # with the newest .deb (prot05/jos_prot05.deb) via
-#                                # J_OS-prot02/bake-prot02-iso.py (requires sudo)
+#                                # scripts/bake-jos-iso.py (requires sudo)
 
 set -Eeuo pipefail
 
@@ -20,7 +20,7 @@ REPO="Jrayraz/J_OS"
 PROT01_OUT="$ROOT_DIR/J_OS-stable-Prot01-amd64.iso"
 PROT01_SHA="8e0b8d32a916b87a3666c654f04927726046e7091143c007d365e09a6981d800"
 
-PROT02_OUT="$ROOT_DIR/J_OS-prot02/J_OS-prot02-amd64.iso"
+PROT02_OUT="$ROOT_DIR/archive/J_OS-prot02/J_OS-prot02-amd64.iso"
 PROT02_SHA="ae1e54973b82a79c4cfbd27b6876e4ed16a8fdc117d994e6d0426eadd6ba4892"
 
 UBUNTU_URL="https://releases.ubuntu.com/26.04/ubuntu-26.04.1-desktop-amd64.iso"
@@ -105,7 +105,7 @@ if [[ "$DO_BUILD_LATEST" -eq 1 ]]; then
     LATEST_DEB="$ROOT_DIR/prot05/jos_prot05.deb"
     LATEST_ISO="$ROOT_DIR/prot05/J_OS-prot05-amd64.iso"
     echo "=== Re-baking bootable J_OS ISO with newest deb ($LATEST_DEB) ==="
-    sudo python3 "$ROOT_DIR/J_OS-prot02/bake-prot02-iso.py" \
+    sudo python3 "$ROOT_DIR/scripts/bake-jos-iso.py" \
         --source-iso "$PROT01_OUT" \
         --deb "$LATEST_DEB" \
         --output "$LATEST_ISO"

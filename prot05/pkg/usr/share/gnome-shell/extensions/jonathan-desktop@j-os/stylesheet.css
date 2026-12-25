@@ -821,3 +821,37 @@
 .jos-appgrp-picker-tag.added {
     color: #7ef0a3;
 }
+
+/* ---- BASE Workspace 3 Locked System Surface Control Cap ---- */
+
+.jos-ws3-cap {
+    padding: 0 10px;
+    border-radius: 0 0 0 10px;
+    background-color: rgba(3, 10, 16, 0.96);
+    border: 1px solid rgba(85, 230, 255, 0.34);
+    border-top-width: 0;
+    border-right-width: 0;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.jos-ws3-cap:hover,
+.jos-ws3-cap:focus {
+    background-color: rgba(8, 22, 34, 0.98);
+    border-color: rgba(85, 230, 255, 0.72);
+}
+
+.jos-ws3-cap-inner {
+    spacing: 6px;
+}
+
+.jos-ws3-cap-icon {
+    color: #55e6ff;
+}
+
+.jos-ws3-cap-label {
+    color: #e7fbff;
+    font-family: monospace;
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
