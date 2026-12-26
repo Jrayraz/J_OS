@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Privileged read-only hardware/firmware audit helper for J_OS Hardware Inspector.
+
+Invoked on demand via pkexec. Strictly validates mode allowlist and never uses
+shell=True or modifies system state.
+"""
+
+import glob
+import os
+import shutil
+import subprocess
+import sys
+
+
+def run_cmd(cmd, timeout=25):
+    if not shutil.which(cmd[0]):
+        return f"[{cmd[0]} not installed]"
+    try:
+        cp = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        out = (cp.stdout or "").strip()
+        err = (cp.stderr or "").strip()
+        if out:
+            return out
+        return err or f"(exit {cp.returncode}, no output)"
+    except subprocess.TimeoutExpired:
+        return f"[{cmd[0]} timed out after {timeout}s]"
+    except Exception as exc:
+        return f"[{cmd[0]} error: {exc}]"
+
+
+def block_drives():
+    sd = sorted(glob.glob("/dev/sd[a-z]"))
+    nvme = sorted(glob.glob("/dev/nvme[0-9]n[0-9]"))
+    return sd, nvme
+
+
+def section(title, body):
+    print(f"\n===== {title} =====")
+    print(body.strip() if body else "(no data)")
+
+
+def mode_system():
+    section("MEMORY DETAILS (dmidecode -t memory)", run_cmd(["dmidecode", "-t", "memory"]))
+    sd, nvme = block_drives()
+    drives = sd + nvme
+    if not drives:
+        section("SMART HEALTH", "No SATA/NVMe block devices found.")
+    else:
+        for dev in drives:
+            section(f"SMART HEALTH ({dev})", run_cmd(["smartctl", "-H", dev]))
+            section(f"DISK READ SPEED ({dev})", run_cmd(["hdparm", "-tT", dev], timeout=30))
+    section("KERNEL STORAGE / USB LOGS (dmesg)", run_cmd(["dmesg", "-T", "--level=err,warn"], timeout=10))
+
+
+def mode_hardware():
+    section("PROCESSOR (dmidecode)", run_cmd(["dmidecode", "-t", "processor"]))
+    section("BASEBOARD (dmidecode)", run_cmd(["dmidecode", "-t", "baseboard"]))
+    section("BIOS (dmidecode)", run_cmd(["dmidecode", "-t", "bios"]))
+    section("MEMORY ARRAY MAP (dmidecode -t 16)", run_cmd(["dmidecode", "-t", "16"]))
+    section("POWER SUPPLY (dmidecode -t 39)", run_cmd(["dmidecode", "-t", "39"]))
+    sd, nvme = block_drives()
+    for dev in sd:
+        section(f"DISK IDENTITY ({dev})", run_cmd(["hdparm", "-I", dev]))
+    for dev in sd + nvme:
+        section(f"SMART FULL ({dev})", run_cmd(["smartctl", "-a", dev]))
+    if nvme:
+        section("NVMe LIST", run_cmd(["nvme", "list"]))
+        for dev in nvme:
+            section(f"NVMe CONTROLLER ({dev})", run_cmd(["nvme", "id-ctrl", dev]))
+    section("HARDWARE SUMMARY (lshw -short)", run_cmd(["lshw", "-short"], timeout=30))
+
+
+def mode_firmware(include_acpi_hex=False):
+    section("BIOS INFORMATION", run_cmd(["dmidecode", "-t", "bios"]))
+    section("SYSTEM / BASEBOARD FIRMWARE", run_cmd(["dmidecode", "-t", "system"]) + "\n\n" + run_cmd(["dmidecode", "-t", "baseboard"]))
+    section("EFI BOOT ENTRIES (efibootmgr -v)", run_cmd(["efibootmgr", "-v"]))
+    if include_acpi_hex and os.path.isdir("/sys/firmware/acpi/tables"):
+        tables = sorted(
+            os.path.join("/sys/firmware/acpi/tables", f)
+            for f in os.listdir("/sys/firmware/acpi/tables")
+            if os.path.isfile(os.path.join("/sys/firmware/acpi/tables", f))
+        )
+        for tpath in tables[:16]:
+            # Cap each table dump to first 2 KiB so reports stay readable
+            out = run_cmd(["hexdump", "-C", "-n", "2048", tpath])
+            section(f"ACPI TABLE HEADER ({os.path.basename(tpath)})", out)
+
+
+def mode_network():
+    ifaces = sorted(os.listdir("/sys/class/net")) if os.path.isdir("/sys/class/net") else []
+    for iface in ifaces:
+        if iface == "lo":
+            continue
+        section(f"ETHTOOL DETAILS ({iface})", run_cmd(["ethtool", iface]))
+        section(f"ETHTOOL DRIVER ({iface})", run_cmd(["ethtool", "-i", iface]))
+        section(f"ETHTOOL OFFLOADS ({iface})", run_cmd(["ethtool", "-k", iface]))
+        section(f"ETHTOOL STATS ({iface})", run_cmd(["ethtool", "-S", iface]))
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("Usage: j-os-hw-ctl <system|hardware|firmware|network> [--acpi-hex]", file=sys.stderr)
+        return 2
+    mode = sys.argv[1].strip()
+    acpi_hex = "--acpi-hex" in sys.argv[2:]
+    if mode == "system":
+        mode_system()
+    elif mode == "hardware":
+        mode_hardware()
+    elif mode == "firmware":
+        mode_firmware(include_acpi_hex=acpi_hex)
+    elif mode == "network":
+        mode_network()
+    else:
+        print(f"Unsupported mode: {mode}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

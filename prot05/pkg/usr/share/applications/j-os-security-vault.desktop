@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Security Vault
+Comment=Encrypted Vault Folders (DirKrypt/gocryptfs), File Locker (KryptLock .krypt), and RAM-only PassSave
+Exec=/usr/bin/j-os-security-vault --tab vault
+Icon=security-high
+Terminal=false
+Categories=Utility;Security;System;
+StartupWMClass=org.jos.SecurityVault
+Actions=VaultFolder;FileLocker;PassSave;
+
+[Desktop Action VaultFolder]
+Name=Vault Folders (DirKrypt)
+Exec=/usr/bin/j-os-security-vault --tab vault
+
+[Desktop Action FileLocker]
+Name=File Locker (KryptLock .krypt)
+Exec=/usr/bin/j-os-security-vault --tab kryptlock
+
+[Desktop Action PassSave]
+Name=PassSave Credential Vault
+Exec=/usr/bin/j-os-security-vault --tab passsave

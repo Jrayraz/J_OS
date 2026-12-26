@@ -87,13 +87,18 @@ export function readWorkspacePolicy(settings) {
  *
  * Returns one of:
  *   - 'pulse'        : Pulse J_OS layout on any Ubuntu workspace (always unchanged)
+ *   - 'sec-home'     : J_OS-Sec WS1 (Jonathan-DAR) & WS2 (Security Vault) with BASE-symmetric cards
+ *   - 'sec-classic'  : J_OS-Sec WS3 & WS4 clean classic Ubuntu desktop stubs
  *   - 'base-home'    : Standard BASE surface (WS1, WS2, or WS3/WS4 when toggles off)
- *   - 'base-chrome'  : BASE layout + dedicated Google Chrome workspace (WS3)
+ *   - 'base-chrome'  : BASE layout + dedicated WS3 System Browser
  *   - 'base-classic' : BASE layout + familiar Ubuntu/GNOME desktop workspace (WS4)
  */
 export function resolveWorkspaceMode(activeDesktop, workspaceIndex, policy) {
     if (activeDesktop === 'pulse')
         return 'pulse';
+
+    if (activeDesktop === 'sec')
+        return (workspaceIndex === 0 || workspaceIndex === 1) ? 'sec-home' : 'sec-classic';
 
     // BASE Workspaces 1 (idx 0) and 2 (idx 1) are strictly preserved.
     if (workspaceIndex === 0 || workspaceIndex === 1)
@@ -113,14 +118,17 @@ export function resolveWorkspaceMode(activeDesktop, workspaceIndex, policy) {
  * should be instantiated on the current (activeDesktop, workspaceIndex).
  *
  * - Pulse: ALWAYS true (unchanged).
+ * - J_OS-Sec: true on WS1 & WS2 (matching BASE WS1/WS2 geometry & symmetry);
+ *   false on WS3 & WS4 (clean classic Ubuntu desktop stubs).
  * - BASE WS1 / WS2: ALWAYS true (unchanged).
  * - BASE WS3 / WS4: false when workspace-ui-visibility-enabled is true AND the
- *   workspace is in 'base-chrome' or 'base-classic' mode (or either WS3/WS4 slot
- *   configured for prot03).
+ *   workspace is in 'base-chrome' or 'base-classic' mode.
  */
 export function shouldInstantiateHomeCards(activeDesktop, workspaceIndex, policy) {
-    if (activeDesktop !== 'base')
+    if (activeDesktop === 'pulse')
         return true;
+    if (activeDesktop === 'sec')
+        return workspaceIndex === 0 || workspaceIndex === 1;
     if (workspaceIndex === 0 || workspaceIndex === 1)
         return true;
     if (!policy?.workspaceUiVisibilityEnabled)
@@ -130,8 +138,6 @@ export function shouldInstantiateHomeCards(activeDesktop, workspaceIndex, policy
     if (mode === 'base-chrome' || mode === 'base-classic')
         return false;
 
-    // Even if only workspace-ui-visibility-enabled is toggled independently,
-    // allow hiding cards on the configured WS3/WS4 slots without touching WS1/WS2.
     if (workspaceIndex === policy.chromeWorkspaceIndex || workspaceIndex === policy.ubuntuClassicWorkspaceIndex)
         return false;
 

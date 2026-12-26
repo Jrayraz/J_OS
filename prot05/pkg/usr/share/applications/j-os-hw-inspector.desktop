@@ -1,0 +1,26 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS Hardware Inspector
+Comment=System health, PCIe/USB/NVMe hardware enumeration, BIOS/UEFI firmware, and NIC capability reports
+Exec=/usr/bin/j-os-hw-inspector --tab system
+Icon=computer
+Terminal=false
+Categories=System;Utility;
+StartupWMClass=org.jos.HardwareInspector
+Actions=SystemHealth;HardwareTree;FirmwareEFI;NetworkHardware;
+
+[Desktop Action SystemHealth]
+Name=System Health Report
+Exec=/usr/bin/j-os-hw-inspector --tab system
+
+[Desktop Action HardwareTree]
+Name=Hardware Enumeration
+Exec=/usr/bin/j-os-hw-inspector --tab hardware
+
+[Desktop Action FirmwareEFI]
+Name=Core Firmware / BIOS / EFI
+Exec=/usr/bin/j-os-hw-inspector --tab firmware
+
+[Desktop Action NetworkHardware]
+Name=Network Interface Capabilities
+Exec=/usr/bin/j-os-hw-inspector --tab network

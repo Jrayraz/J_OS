@@ -1,18 +1,20 @@
 Package: j-os-desktop
-Version: 2.2.12-prot05
+Version: 2.2.14-prot05
 Section: gnome
 Priority: optional
 Architecture: all
 Maintainer: Jonathan <jonathan@j-os.local>
-Depends: gnome-shell (>= 50), python3, python3-gi, python3-psutil, python3-requests, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-vte-3.91, gir1.2-secret-1, libglib2.0-bin, dconf-cli, desktop-file-utils, iproute2, libnotify-bin, pkexec
-Recommends: gnome-shell-extension-ubuntu-dock, python3-gi-cairo, ufw, nftables, openssl, cron, pipewire-bin
+Depends: gnome-shell (>= 50), python3, python3-gi, python3-psutil, python3-requests, python3-cryptography, python3-numpy, python3-cairo, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-vte-3.91, gir1.2-secret-1, libglib2.0-bin, dconf-cli, desktop-file-utils, iproute2, libnotify-bin, pkexec
+Recommends: gnome-shell-extension-ubuntu-dock, python3-gi-cairo, ufw, nftables, openssl, cron, pipewire-bin, gocryptfs, gnupg, lm-sensors, smartmontools, ethtool, dmidecode, lshw, efibootmgr, nvme-cli
 Description: J_OS Desktop GNOME Shell 50 Environment (prot05)
- Integrated Ubuntu GNOME Shell 50 desktop environment preserving the existing
- desktop grid geometry while expanding the bottom-center J_OS Control Center
- internally into two rows of three controls:
+ Integrated Ubuntu GNOME Shell 50 desktop environment with a 3x3 bottom-center
+ J_OS Control Center and three live desktop profiles (BASE, PULSE, J_OS-Sec):
   - Row 1: Memory Manager, Network Manager, System Debugger
   - Row 2: Systemd Manager (root/user), Cron Manager, System Update (APT/DPKG/Snap)
- Includes NOW PLAYING, NODE log + terminal, clipboard, scratch notes,
- background Desktop Selection switcher, digital Clock & Calendar with Secret
- iCal / Google Calendar sync, BASE WS1-4 (Edge + Suno + Copilot on WS3) and
- PULSE News Desktop, live themes & snapshots, and PIN-locked lock-screen cards.
+  - Row 3: CPU & Power Tuner, Security Vault (DirKrypt/KryptLock .krypt/PassSave), Hardware Inspector
+  - Desktop 1 (BASE): NOW PLAYING, NODE log + terminal, clipboard, scratch,
+    WS1-2 pinned webapps, WS3 locked Edge System Workspace, WS4 Ubuntu desktop + App Groups
+  - Desktop 2 (PULSE): Live local/state/country/topic News Desktop
+  - Desktop 3 (J_OS-Sec): WS1 Jonathan-DAR (zero-bloat PipeWire+NumPy+Cairo acoustic radar,
+    manual-only with On/Off confirmation, desktop-switch persistence prompt, and Media Guard),
+    WS2 pinned J_OS Security Vault, WS3-4 classic Ubuntu desktop stubs.

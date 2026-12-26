@@ -1,11 +1,11 @@
 {
   "uuid": "jonathan-desktop@j-os",
   "name": "Jonathan Desktop",
-  "description": "J_OS prot05 desktop surface: cards, background desktop switcher, 2x3 Control Center (Memory/Network/Debugger + Systemd/Cron/Update), Clock & Calendar + Secret iCal/Google Sync, and machine vitals.",
+  "description": "J_OS prot05 desktop surface: BASE / PULSE / J_OS-Sec desktops, 3x3 Control Center (Memory/Network/Debugger + Systemd/Cron/Update + CPU & Power/Security Vault/Hardware Inspector), Jonathan-DAR acoustic radar, Clock & Calendar + Secret iCal/Google Sync, and machine vitals.",
   "shell-version": ["50"],
   "session-modes": ["user", "unlock-dialog"],
   "settings-schema": "org.gnome.shell.extensions.jonathan-desktop",
-  "version": 13,
-  "version-name": "2.2.12-prot05",
+  "version": 15,
+  "version-name": "2.2.14-prot05",
   "url": "https://local.invalid/j-os"
 }

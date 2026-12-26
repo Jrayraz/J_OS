@@ -9,8 +9,9 @@
 // instead of floating over them.
 //
 // Displays four static, uniform-width buttons inside a themed J_OS card frame:
-//   BASE selected  -> |BASE| |2| |3| |4|
-//   PULSE selected -> |1| |PULSE| |3| |4|
+//   BASE selected     -> |BASE| |2| |3| |4|
+//   PULSE selected    -> |1| |PULSE| |3| |4|
+//   J_OS-Sec selected -> |1| |2| |J_OS-Sec| |4|
 
 import Clutter from 'gi://Clutter';
 import Pango from 'gi://Pango';
@@ -22,9 +23,15 @@ import {button} from './common.js';
 const DESKTOPS = [
     {slot: 1, id: 'base', activeLabel: 'BASE', inactiveLabel: '1', target: 'base'},
     {slot: 2, id: 'pulse', activeLabel: 'PULSE', inactiveLabel: '2', target: 'pulse'},
-    {slot: 3, id: 'desk3', activeLabel: '3', inactiveLabel: '3', target: 'base'},
+    {slot: 3, id: 'sec', activeLabel: 'J_OS-Sec', inactiveLabel: '3', target: 'sec'},
     {slot: 4, id: 'desk4', activeLabel: '4', inactiveLabel: '4', target: 'base'},
 ];
+
+function normalizeDesktopId(id) {
+    if (id === 'pulse') return 'pulse';
+    if (id === 'sec') return 'sec';
+    return 'base';
+}
 
 let _activeErrorDialog = null;
 
@@ -86,7 +93,7 @@ export function showDesktopSwitchError(title, err) {
 
 export class DesktopSwitcherWidget {
     constructor({activeDesktop = 'base', onSelectDesktop, surface = null}) {
-        this._active = activeDesktop === 'pulse' ? 'pulse' : 'base';
+        this._active = normalizeDesktopId(activeDesktop);
         this._onSelectDesktop = onSelectDesktop;
         this._theme = null;
         this._buttons = [];
@@ -145,7 +152,7 @@ export class DesktopSwitcherWidget {
     }
 
     setActiveDesktop(desktopId) {
-        this._active = desktopId === 'pulse' ? 'pulse' : 'base';
+        this._active = normalizeDesktopId(desktopId);
         if (this._destroyed || this._actorDestroyed) return;
         for (const {desk, btn} of this._buttons) {
             const isActive = desk.id === this._active;

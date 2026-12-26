@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Jonathan-DAR (J_OS Acoustic Radar)
+Comment=Zero-bloat native acoustic sonar (NumPy + PipeWire + Cairo) and optional Bluetooth RF proximity tracker
+Exec=/usr/bin/j-os-radar
+Icon=network-wireless
+Terminal=false
+Categories=Utility;Science;System;
+StartupWMClass=org.jos.Radar

@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Privileged helper for J_OS CPU & Power Tuner (invoked on demand via pkexec).
+
+Strictly validates core IDs, frequency bounds, governor/EPP allowlists, and
+Intel/AMD turbo & pstate parameters before writing to /sys/devices/system/cpu.
+Never executes shell commands.
+"""
+
+import os
+import re
+import sys
+
+CPU_ROOT = "/sys/devices/system/cpu"
+INTEL_PSTATE = os.path.join(CPU_ROOT, "intel_pstate")
+AMD_BOOST = os.path.join(CPU_ROOT, "cpufreq", "boost")
+TOKEN_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
+
+
+def list_cpufreq_cores():
+    cores = []
+    if not os.path.isdir(CPU_ROOT):
+        return cores
+    for name in os.listdir(CPU_ROOT):
+        if name.startswith("cpu") and name[3:].isdigit():
+            idx = int(name[3:])
+            if os.path.isdir(os.path.join(CPU_ROOT, name, "cpufreq")):
+                cores.append(idx)
+    return sorted(cores)
+
+
+def read_text(path, default=""):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return default
+
+
+def write_text(path, value):
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(f"{value}\n")
+
+
+def resolve_cores(target):
+    all_cores = list_cpufreq_cores()
+    if not all_cores:
+        raise ValueError("No cpufreq-capable CPU cores found on this host.")
+    if target == "all":
+        return all_cores
+    if not target.isdigit():
+        raise ValueError(f"Invalid core specifier: {target}")
+    idx = int(target)
+    if idx not in all_cores:
+        raise ValueError(f"CPU core {idx} does not exist or lacks cpufreq.")
+    return [idx]
+
+
+def set_freq(target, min_khz_str, max_khz_str):
+    try:
+        req_min = int(min_khz_str)
+        req_max = int(max_khz_str)
+    except ValueError:
+        raise ValueError("Frequency bounds must be integer kHz values.")
+    if req_min <= 0 or req_max <= 0 or req_min > req_max:
+        raise ValueError(f"Invalid frequency range: min={req_min} kHz, max={req_max} kHz.")
+
+    cores = resolve_cores(target)
+    for idx in cores:
+        base = os.path.join(CPU_ROOT, f"cpu{idx}", "cpufreq")
+        hw_min = int(read_text(os.path.join(base, "cpuinfo_min_freq"), "0") or 0)
+        hw_max = int(read_text(os.path.join(base, "cpuinfo_max_freq"), "0") or 0)
+        if hw_min <= 0 or hw_max <= 0:
+            raise ValueError(f"Could not read hardware limits for cpu{idx}.")
+        c_min = max(hw_min, min(hw_max, req_min))
+        c_max = max(c_min, min(hw_max, req_max))
+        cur_max = int(read_text(os.path.join(base, "scaling_max_freq"), str(hw_max)) or hw_max)
+        # Write in non-conflicting order so kernel never rejects scaling_min > scaling_max
+        if c_min > cur_max:
+            write_text(os.path.join(base, "scaling_max_freq"), c_max)
+            write_text(os.path.join(base, "scaling_min_freq"), c_min)
+        else:
+            write_text(os.path.join(base, "scaling_min_freq"), c_min)
+            write_text(os.path.join(base, "scaling_max_freq"), c_max)
+    print(f"Applied frequency range {req_min // 1000}-{req_max // 1000} MHz to {target}.")
+
+
+def set_governor(target, gov):
+    if not TOKEN_RE.match(gov):
+        raise ValueError(f"Invalid governor token: {gov}")
+    cores = resolve_cores(target)
+    for idx in cores:
+        base = os.path.join(CPU_ROOT, f"cpu{idx}", "cpufreq")
+        avail = read_text(os.path.join(base, "scaling_available_governors")).split()
+        if gov not in avail:
+            raise ValueError(f"Governor '{gov}' unavailable on cpu{idx} (available: {', '.join(avail)}).")
+        write_text(os.path.join(base, "scaling_governor"), gov)
+    print(f"Set governor '{gov}' on {target}.")
+
+
+def set_epp(target, epp):
+    if not TOKEN_RE.match(epp):
+        raise ValueError(f"Invalid EPP token: {epp}")
+    cores = resolve_cores(target)
+    for idx in cores:
+        base = os.path.join(CPU_ROOT, f"cpu{idx}", "cpufreq")
+        epp_path = os.path.join(base, "energy_performance_preference")
+        avail_path = os.path.join(base, "energy_performance_available_preferences")
+        if not os.path.exists(epp_path):
+            raise ValueError(f"Energy Performance Preference not supported on cpu{idx}.")
+        avail = read_text(avail_path).split()
+        if avail and epp not in avail:
+            raise ValueError(f"EPP '{epp}' unavailable on cpu{idx} (available: {', '.join(avail)}).")
+        write_text(epp_path, epp)
+    print(f"Set EPP '{epp}' on {target}.")
+
+
+def set_turbo(state):
+    if state not in ("on", "off"):
+        raise ValueError("Turbo state must be 'on' or 'off'.")
+    intel_no_turbo = os.path.join(INTEL_PSTATE, "no_turbo")
+    if os.path.exists(intel_no_turbo):
+        write_text(intel_no_turbo, "0" if state == "on" else "1")
+        print(f"Intel Turbo Boost set to {state}.")
+        return
+    if os.path.exists(AMD_BOOST):
+        write_text(AMD_BOOST, "1" if state == "on" else "0")
+        print(f"CPU Boost set to {state}.")
+        return
+    raise ValueError("Turbo/Boost sysfs control is not available on this CPU driver.")
+
+
+def set_pstate_pct(min_str, max_str):
+    try:
+        min_pct = int(min_str)
+        max_pct = int(max_str)
+    except ValueError:
+        raise ValueError("P-state percentages must be integers.")
+    if not (0 <= min_pct <= max_pct <= 100):
+        raise ValueError("P-state percentages must satisfy 0 <= min <= max <= 100.")
+    min_p = os.path.join(INTEL_PSTATE, "min_perf_pct")
+    max_p = os.path.join(INTEL_PSTATE, "max_perf_pct")
+    if not (os.path.exists(min_p) and os.path.exists(max_p)):
+        raise ValueError("intel_pstate percentage controls are not available on this host.")
+    cur_max = int(read_text(max_p, "100") or 100)
+    if min_pct > cur_max:
+        write_text(max_p, max_pct)
+        write_text(min_p, min_pct)
+    else:
+        write_text(min_p, min_pct)
+        write_text(max_p, max_pct)
+    print(f"Intel P-state performance range set to {min_pct}%-{max_pct}%.")
+
+
+def reset_defaults():
+    cores = list_cpufreq_cores()
+    for idx in cores:
+        base = os.path.join(CPU_ROOT, f"cpu{idx}", "cpufreq")
+        hw_min = read_text(os.path.join(base, "cpuinfo_min_freq"))
+        hw_max = read_text(os.path.join(base, "cpuinfo_max_freq"))
+        if hw_max:
+            write_text(os.path.join(base, "scaling_max_freq"), hw_max)
+        if hw_min:
+            write_text(os.path.join(base, "scaling_min_freq"), hw_min)
+        avail_gov = read_text(os.path.join(base, "scaling_available_governors")).split()
+        for pref in ("schedutil", "powersave", "ondemand"):
+            if pref in avail_gov:
+                write_text(os.path.join(base, "scaling_governor"), pref)
+                break
+        epp_path = os.path.join(base, "energy_performance_preference")
+        avail_epp = read_text(os.path.join(base, "energy_performance_available_preferences")).split()
+        if os.path.exists(epp_path) and "balance_performance" in avail_epp:
+            try:
+                write_text(epp_path, "balance_performance")
+            except OSError:
+                pass
+    intel_no_turbo = os.path.join(INTEL_PSTATE, "no_turbo")
+    if os.path.exists(intel_no_turbo):
+        try:
+            write_text(intel_no_turbo, "0")
+        except OSError:
+            pass
+    if os.path.exists(os.path.join(INTEL_PSTATE, "max_perf_pct")):
+        try:
+            write_text(os.path.join(INTEL_PSTATE, "max_perf_pct"), "100")
+            write_text(os.path.join(INTEL_PSTATE, "min_perf_pct"), "0")
+        except OSError:
+            pass
+    if os.path.exists(AMD_BOOST):
+        try:
+            write_text(AMD_BOOST, "1")
+        except OSError:
+            pass
+    print("Restored hardware CPU frequency, governor, EPP, and turbo defaults.")
+
+
+def main():
+    if len(sys.argv) < 2:
+        print(
+            "Usage: j-os-cpu-ctl <set-freq|set-governor|set-epp|set-turbo|set-pstate-pct|reset-defaults> ...",
+            file=sys.stderr,
+        )
+        return 2
+    action = sys.argv[1].strip()
+    try:
+        if action == "set-freq" and len(sys.argv) == 5:
+            set_freq(sys.argv[2], sys.argv[3], sys.argv[4])
+        elif action == "set-governor" and len(sys.argv) == 4:
+            set_governor(sys.argv[2], sys.argv[3])
+        elif action == "set-epp" and len(sys.argv) == 4:
+            set_epp(sys.argv[2], sys.argv[3])
+        elif action == "set-turbo" and len(sys.argv) == 3:
+            set_turbo(sys.argv[2])
+        elif action == "set-pstate-pct" and len(sys.argv) == 4:
+            set_pstate_pct(sys.argv[2], sys.argv[3])
+        elif action == "reset-defaults" and len(sys.argv) == 2:
+            reset_defaults()
+        else:
+            print(f"Invalid arguments for action: {action}", file=sys.stderr)
+            return 2
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -240,6 +240,10 @@ export class GearMenuButton {
         ccSub.menu.addAction('Systemd Manager…', () => this._onOpenControlTool?.('systemd', 'system'));
         ccSub.menu.addAction('Cron Manager…', () => this._onOpenControlTool?.('cron', 'user'));
         ccSub.menu.addAction('System Update…', () => this._onOpenControlTool?.('update', 'overview'));
+        ccSub.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        ccSub.menu.addAction('CPU & Power Tuner…', () => this._onOpenControlTool?.('cpu', 'cores'));
+        ccSub.menu.addAction('Security Vault…', () => this._onOpenControlTool?.('vault', 'vault'));
+        ccSub.menu.addAction('Hardware Inspector…', () => this._onOpenControlTool?.('hardware', 'system'));
         this._menu.addMenuItem(ccSub);
 
         this._menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());

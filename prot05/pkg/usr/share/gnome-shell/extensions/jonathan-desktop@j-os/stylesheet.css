@@ -576,7 +576,7 @@
     font-weight: 600;
 }
 
-/* ---- Prot04/Prot05: Bottom-center J_OS Control Center (2x3 internal rows, fixed outer height) ---- */
+/* ---- Prot04/Prot05: Bottom-center J_OS Control Center (3x3 rows inside bottom band) ---- */
 
 .jos-control-center {
     padding: 4px 8px;
@@ -584,7 +584,7 @@
 }
 
 .jos-cc-grid {
-    spacing: 4px;
+    spacing: 3px;
 }
 
 .jos-cc-row {
@@ -596,6 +596,10 @@
     border-radius: 8px;
     background-color: rgba(85, 230, 255, 0.10);
     border: 1px solid rgba(85, 230, 255, 0.26);
+}
+
+.jos-cc-btn-template {
+    opacity: 0.78;
 }
 
 .jos-cc-btn:hover,

@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=J_OS CPU & Power Tuner
+Comment=Monitor per-core frequencies, tune CPU min/max caps, governors, EPP, and power profiles
+Exec=/usr/bin/j-os-cpu-tuner --tab cores
+Icon=speedometer
+Terminal=false
+Categories=System;Settings;
+StartupWMClass=org.jos.CpuTuner
+Actions=PerCore;Profiles;
+
+[Desktop Action PerCore]
+Name=Per-Core Frequencies
+Exec=/usr/bin/j-os-cpu-tuner --tab cores
+
+[Desktop Action Profiles]
+Name=Power & Governor Profiles
+Exec=/usr/bin/j-os-cpu-tuner --tab profiles

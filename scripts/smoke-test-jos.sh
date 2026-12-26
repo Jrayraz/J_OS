@@ -150,6 +150,12 @@ for bin in \
     /usr/bin/j-os-systemd-ctl \
     /usr/bin/j-os-cron-ctl \
     /usr/bin/j-os-update-ctl \
+    /usr/bin/j-os-cpu-ctl \
+    /usr/bin/j-os-cpu-tuner \
+    /usr/bin/j-os-security-vault \
+    /usr/bin/j-os-hw-ctl \
+    /usr/bin/j-os-hw-inspector \
+    /usr/bin/j-os-radar \
     "$EXT_DIR/start.sh" \
     "$EXT_DIR/pulse-news-server.py" \
     "$EXT_DIR/clock-calendar-helper.py" \
@@ -159,6 +165,10 @@ for bin in \
     "$EXT_DIR/systemd-manager-helper.py" \
     "$EXT_DIR/cron-manager-helper.py" \
     "$EXT_DIR/system-update-helper.py" \
+    "$EXT_DIR/cpu-tuner-helper.py" \
+    "$EXT_DIR/security-vault-helper.py" \
+    "$EXT_DIR/hardware-inspector-helper.py" \
+    "$EXT_DIR/jonathan-dar-helper.py" \
     "$EXT_DIR/alarm-alert-helper.py"; do
     if [[ ! -x "$bin" ]]; then
         MISSING+=("$bin")
@@ -166,7 +176,7 @@ for bin in \
 done
 
 if [[ ${#MISSING[@]} -eq 0 ]]; then
-    ok "All 20 core J_OS launchers and helper scripts are present and executable"
+    ok "All 30 core J_OS launchers and helper scripts are present and executable"
 else
     fail "Missing or non-executable J_OS files (${#MISSING[@]}): ${MISSING[*]}"
 fi

@@ -47,6 +47,7 @@ import {DesktopAppGroupsController} from './lib/desktopAppGroups.js';
 import {ResourceLifecycleManager} from './lib/resourceLifecycle.js';
 import {OverviewDesktopIsolation} from './lib/overviewIsolation.js';
 import {DesktopWindowScopeManager} from './lib/desktopWindowScope.js';
+import {RadarGuardController} from './lib/radarGuard.js';
 
 import {ScratchWidget} from './widgets/scratch.js';
 import {ClipboardWidget, ClipboardHistoryService} from './widgets/clipboard.js';
@@ -61,6 +62,8 @@ import {ControlCenterWidget} from './widgets/controlCenter.js';
 
 const TERMINAL_APP_ID = 'org.jos.Terminal';
 const SCRATCH_APP_ID = 'org.jos.Scratch';
+const RADAR_SLOT_APP_ID = 'org.jos.RadarSlot';
+const SECVAULT_SLOT_APP_ID = 'org.jos.SecVaultSlot';
 
 const WIDGETS = {
     media: {key: 'media-enabled', slot: 'topLeft'},
@@ -234,7 +237,9 @@ export default class JonathanDesktopExtension extends Extension {
     _readActiveDesktop() {
         try {
             const raw = this._settings?.get_string('active-desktop') ?? 'base';
-            return raw === 'pulse' ? 'pulse' : 'base';
+            if (raw === 'pulse') return 'pulse';
+            if (raw === 'sec') return 'sec';
+            return 'base';
         } catch (_) {
             return 'base';
         }
@@ -292,6 +297,8 @@ export default class JonathanDesktopExtension extends Extension {
         this._syncOverviewIsolation();
         this._syncDockFilter();
         this._syncChromeDockFocus();
+        if (!this._radarGuard)
+            this._radarGuard = new RadarGuardController();
 
         this._terminal = new PinnedWindow({
             name: 'terminal',
@@ -340,11 +347,15 @@ export default class JonathanDesktopExtension extends Extension {
         this._desktopAppGroups?.destroy(false);
         this._desktopAppGroups = null;
 
-        // Tear down BASE/PULSE webapps BEFORE clearing tracked windows & destroying
+        // Tear down BASE/PULSE/SEC managed apps BEFORE clearing tracked windows & destroying
         // _resourceLifecycle so no fresh unmanaged signals leak after _clearTrackedWindows().
         this._teardownBaseWebapps(true, false);
         this._teardownPulseWebapps(true, false);
+        this._teardownSecApps(true);
         this._clearLingeringPulseWindows();
+
+        this._radarGuard?.destroy();
+        this._radarGuard = null;
 
         this._overviewIsolation?.destroy();
         this._overviewIsolation = null;
@@ -501,6 +512,9 @@ export default class JonathanDesktopExtension extends Extension {
             systemd: 'systemd-manager-helper.py',
             cron: 'cron-manager-helper.py',
             update: 'system-update-helper.py',
+            cpu: 'cpu-tuner-helper.py',
+            vault: 'security-vault-helper.py',
+            hardware: 'hardware-inspector-helper.py',
         };
         const script = scriptMap[tool];
         if (!script) return;
@@ -524,6 +538,7 @@ export default class JonathanDesktopExtension extends Extension {
                 isAlreadyManaged: win =>
                     this._isPulseWindow(win) ||
                     this._isBaseManagedWindow(win) ||
+                    this._isSecManagedWindow(win) ||
                     win === this._terminal?.window ||
                     win === this._scratch?.window ||
                     windowIds(win).some(v =>
@@ -536,18 +551,26 @@ export default class JonathanDesktopExtension extends Extension {
         }
     }
 
+    _commitDesktopSwitch(desired) {
+        if (this._settings.get_string('active-desktop') !== desired) {
+            this._settings.set_string('active-desktop', desired);
+        } else if (this._activeDesktop !== desired) {
+            this._applyDesktopSwitch(desired);
+        }
+    }
+
     _requestDesktopSwitch(target) {
         try {
-            const desired = target === 'pulse' ? 'pulse' : 'base';
+            const desired = target === 'pulse' ? 'pulse' : (target === 'sec' ? 'sec' : 'base');
             if (desired === 'pulse' && !this._settings.get_boolean('pulse-configured')) {
                 this._spawnHelper('pulse-bootstrap-helper.py', ['--force']);
                 return;
             }
-            if (this._settings.get_string('active-desktop') !== desired) {
-                this._settings.set_string('active-desktop', desired);
-            } else if (this._activeDesktop !== desired) {
-                this._applyDesktopSwitch(desired);
+            if (this._activeDesktop === 'sec' && desired !== 'sec' && this._radarGuard?.isRadarScanning()) {
+                this._radarGuard.confirmDesktopSwitchAway(() => this._commitDesktopSwitch(desired));
+                return;
             }
+            this._commitDesktopSwitch(desired);
         } catch (err) {
             console.error(`[JonathanDesktop] desktop switch error: ${err.message}`);
             showDesktopSwitchError('J_OS Desktop Switch Error', err);
@@ -556,18 +579,20 @@ export default class JonathanDesktopExtension extends Extension {
 
     _applyDesktopSwitch(desired) {
         try {
-            const next = desired === 'pulse' ? 'pulse' : 'base';
+            const next = desired === 'pulse' ? 'pulse' : (desired === 'sec' ? 'sec' : 'base');
             this._activeDesktop = next;
             this._desktopSwitcher?.setActiveDesktop(next);
-            if (next === 'pulse') {
-                if (this._pulseReloadId) { GLib.source_remove(this._pulseReloadId); this._pulseReloadId = 0; }
-                if (this._pulseStopServerId) { GLib.source_remove(this._pulseStopServerId); this._pulseStopServerId = 0; }
-                this._clearLingeringPulseWindows();
+            if (next !== 'base') {
                 this._rememberWindow('base-ws1', this._centerWs1?.window);
                 this._rememberWindow('base-ws2', this._centerWs2?.window);
                 this._rememberWindow('base-ws3-chrome', this._chromeWorkspace?.window);
                 this._chromeWorkspace?.suspend();
-            } else {
+            }
+            if (next === 'pulse') {
+                if (this._pulseReloadId) { GLib.source_remove(this._pulseReloadId); this._pulseReloadId = 0; }
+                if (this._pulseStopServerId) { GLib.source_remove(this._pulseStopServerId); this._pulseStopServerId = 0; }
+                this._clearLingeringPulseWindows();
+            } else if (next === 'base') {
                 // Unfreeze remembered BASE scopes synchronously BEFORE PinnedWindow adopts/places them,
                 // then _resourceLifecycle.sync(false) re-schedules inactive workspaces after grace delay.
                 for (const id of ['base-ws1', 'base-ws2', 'base-ws3-chrome'])
@@ -585,12 +610,12 @@ export default class JonathanDesktopExtension extends Extension {
             }
             this._desktopWindowScope?.onDesktopSwitched(next);
             this._syncDockFilter();
-            this._classicWorkspace?.sync();
+            this._syncClassicWorkspace();
             this._desktopAppGroups?.sync();
             this._relayout();
             this._dockFilter?.refresh();
             this._chromeDockFocus?.refresh();
-            this._resourceLifecycle?.sync(next === 'pulse');
+            this._resourceLifecycle?.sync(next !== 'base');
         } catch (err) {
             console.error(`[JonathanDesktop] desktop redraw error: ${err.message}`);
             showDesktopSwitchError('J_OS Desktop Redraw Error', err);
@@ -707,7 +732,7 @@ export default class JonathanDesktopExtension extends Extension {
     }
 
     _syncClassicWorkspace() {
-        const want = Boolean(this._policy?.ubuntuClassicWorkspaceEnabled);
+        const want = Boolean(this._policy?.ubuntuClassicWorkspaceEnabled || this._activeDesktop === 'sec');
         if (!want) {
             if (this._classicWorkspace) {
                 this._classicWorkspace.destroy(true);
@@ -719,6 +744,11 @@ export default class JonathanDesktopExtension extends Extension {
             this._classicWorkspace = new ClassicWorkspaceController({
                 getWorkspaceIndex: () => this._policy?.ubuntuClassicWorkspaceIndex ?? 3,
                 isBaseActive: () => this._activeDesktop === 'base',
+                shouldShowClassic: wsIdx =>
+                    (this._activeDesktop === 'base' &&
+                        Boolean(this._policy?.ubuntuClassicWorkspaceEnabled) &&
+                        wsIdx === (this._policy?.ubuntuClassicWorkspaceIndex ?? 3)) ||
+                    (this._activeDesktop === 'sec' && (wsIdx === 2 || wsIdx === 3)),
             });
         } else {
             this._classicWorkspace.sync();
@@ -884,14 +914,14 @@ export default class JonathanDesktopExtension extends Extension {
                         if (pin?.window) {
                             slots.push({
                                 id: `pulse-ws${i + 1}`,
-                                active: !isBase && idx === i,
+                                active: this._activeDesktop === 'pulse' && idx === i,
                                 win: pin.window,
                             });
                         }
                     }
-                    // Include media-protected PULSE windows left open on BASE so the 15s sweep
+                    // Include media-protected PULSE windows left open after leaving PULSE so the 15s sweep
                     // can reclaim/close them automatically once audio/video stops.
-                    if (isBase && this._lingeringPulseWindows.size > 0) {
+                    if (this._activeDesktop !== 'pulse' && this._lingeringPulseWindows.size > 0) {
                         const closeSilent = Boolean(this._settings?.get_boolean('pulse-close-on-desktop-switch-enabled'));
                         for (const [slotId, entry] of this._lingeringPulseWindows) {
                             if (entry?.win) {
@@ -900,7 +930,7 @@ export default class JonathanDesktopExtension extends Extension {
                                     active: false,
                                     win: entry.win,
                                     onSilentClose: closeSilent ? () => {
-                                        if (this._activeDesktop !== 'base' || this._closing) return;
+                                        if (this._activeDesktop === 'pulse' || this._closing) return;
                                         this._untrackLingeringPulseWindow(slotId);
                                         try { entry.win.delete(global.get_current_time()); } catch (_) {}
                                         this._schedulePulseServerStop();
@@ -954,6 +984,17 @@ export default class JonathanDesktopExtension extends Extension {
         return false;
     }
 
+    _isSecManagedWindow(win) {
+        if (!win) return false;
+        if (win === this._secWs1?.window || win === this._secWs2?.window)
+            return true;
+        const ids = windowIds(win);
+        if (ids.includes(RADAR_SLOT_APP_ID.toLowerCase()) || ids.includes(SECVAULT_SLOT_APP_ID.toLowerCase()))
+            return true;
+        const title = String(win.get_title?.() ?? '').toLowerCase();
+        return title.includes('jonathan-dar') || title === 'j_os-sec vault';
+    }
+
     _syncOverviewIsolation() {
         const want = Boolean(this._settings?.get_boolean('overview-desktop-isolation-enabled'));
         if (want && !this._overviewIsolation) {
@@ -962,9 +1003,11 @@ export default class JonathanDesktopExtension extends Extension {
                     if (this._desktopWindowScope?.shouldHideInOverview(win, this._activeDesktop))
                         return true;
                     if (this._activeDesktop === 'base')
-                        return this._isPulseWindow(win);
+                        return this._isPulseWindow(win) || this._isSecManagedWindow(win);
                     if (this._activeDesktop === 'pulse')
-                        return this._isBaseManagedWindow(win);
+                        return this._isBaseManagedWindow(win) || this._isSecManagedWindow(win);
+                    if (this._activeDesktop === 'sec')
+                        return this._isBaseManagedWindow(win) || this._isPulseWindow(win);
                     return false;
                 },
                 shouldHideFromGridAndSwitcher: win => {
@@ -1223,7 +1266,7 @@ export default class JonathanDesktopExtension extends Extension {
         }
         this._pulseStopServerId = GLib.timeout_add(GLib.PRIORITY_LOW, 1500, () => {
             this._pulseStopServerId = 0;
-            if (this._closing || this._activeDesktop !== 'base')
+            if (this._closing || this._activeDesktop === 'pulse')
                 return GLib.SOURCE_REMOVE;
             const anyPulseOpen = global.get_window_actors().some(a => this._isPulseWindow(a.meta_window));
             if (!anyPulseOpen)
@@ -1303,13 +1346,13 @@ export default class JonathanDesktopExtension extends Extension {
                     slotId,
                     win,
                     () => {
-                        if (this._activeDesktop !== 'base' || this._closing) return;
+                        if (this._activeDesktop === 'pulse' || this._closing) return;
                         this._untrackLingeringPulseWindow(slotId);
                         try { win.delete(global.get_current_time()); } catch (_) {}
                         this._schedulePulseServerStop();
                     },
                     () => {
-                        if (this._activeDesktop !== 'base' || this._closing) return;
+                        if (this._activeDesktop === 'pulse' || this._closing) return;
                         this._trackLingeringPulseWindow(slotId, win);
                         try { win.minimize(); } catch (_) {}
                     }
@@ -1318,10 +1361,43 @@ export default class JonathanDesktopExtension extends Extension {
                 try { win.minimize(); } catch (_) {}
             }
         }
-        // Stop idle local PULSE HTTP server (~43MB) when leaving PULSE for BASE
+        // Stop idle local PULSE HTTP server (~43MB) when leaving PULSE
         // ONLY after verifying no media-protected PULSE windows remain open.
-        if (closeSilentOnSwitch && !closeWindows && this._activeDesktop === 'base')
+        if (closeSilentOnSwitch && !closeWindows && this._activeDesktop !== 'pulse')
             this._schedulePulseServerStop();
+    }
+
+    // ---- J_OS-Sec pinned workspace apps (WS1 = Jonathan-DAR, WS2 = Security Vault) ----
+
+    _createSecWorkspaceApp({name, workspaceIndex, appId, titleMatch, helperScript, helperArgs}) {
+        const idLower = appId.toLowerCase();
+        const matchFn = win => {
+            const ids = windowIds(win);
+            if (ids.includes(idLower)) return true;
+            const title = String(win.get_title?.() ?? '').toLowerCase();
+            return Boolean(titleMatch && title.includes(titleMatch));
+        };
+        return new PinnedWindow({
+            name,
+            workspaceIndex,
+            match: matchFn,
+            claim: matchFn,
+            launch: () => this._spawnHelper(helperScript, helperArgs),
+            getRect: () => this._rect('center'),
+            lock: true,
+            autoShow: true,
+            focusOnShow: false,
+        });
+    }
+
+    _teardownSecApps(minimize = true) {
+        for (const pin of [this._secWs1, this._secWs2]) {
+            if (minimize) {
+                try { pin?.window?.minimize(); } catch (_) {}
+            }
+            pin?.destroy();
+        }
+        this._secWs1 = this._secWs2 = null;
     }
 
     _syncActiveDesktopWebapps() {
@@ -1329,6 +1405,7 @@ export default class JonathanDesktopExtension extends Extension {
 
         if (this._activeDesktop === 'pulse') {
             this._teardownBaseWebapps(true);
+            this._teardownSecApps(true);
             this._teardownPulseWebapps(false, false);
 
             if (!this._settings.get_boolean('pulse-configured')) {
@@ -1340,8 +1417,33 @@ export default class JonathanDesktopExtension extends Extension {
             this._updateWebappFrameVisibility();
             if (this._displayReady)
                 this._scheduleActiveDesktopAutoLaunch(700);
+        } else if (this._activeDesktop === 'sec') {
+            this._teardownBaseWebapps(true);
+            this._teardownPulseWebapps(true, false);
+            this._teardownSecApps(false);
+
+            this._secWs1 = this._createSecWorkspaceApp({
+                name: 'sec-ws1-radar',
+                workspaceIndex: 0,
+                appId: RADAR_SLOT_APP_ID,
+                titleMatch: 'jonathan-dar',
+                helperScript: 'jonathan-dar-helper.py',
+                helperArgs: ['--pinned'],
+            });
+            this._secWs2 = this._createSecWorkspaceApp({
+                name: 'sec-ws2-vault',
+                workspaceIndex: 1,
+                appId: SECVAULT_SLOT_APP_ID,
+                titleMatch: 'j_os-sec vault',
+                helperScript: 'security-vault-helper.py',
+                helperArgs: ['--pinned', '--tab', 'vault'],
+            });
+            this._updateWebappFrameVisibility();
+            if (this._displayReady)
+                this._scheduleActiveDesktopAutoLaunch(500);
         } else {
             this._teardownPulseWebapps(true, false);
+            this._teardownSecApps(true);
             this._teardownBaseWebapps(false);
 
             this._centerWs1 = this._createWorkspaceWebapp(
@@ -1374,6 +1476,18 @@ export default class JonathanDesktopExtension extends Extension {
                     pin.launch();
                 else
                     pin?.place();
+            } else if (this._activeDesktop === 'sec') {
+                if (idx === 0 && this._secWs1) {
+                    if (!this._secWs1.window && !this._secWs1.adoptExisting())
+                        this._secWs1.launch();
+                    else
+                        this._secWs1.place();
+                } else if (idx === 1 && this._secWs2) {
+                    if (!this._secWs2.window && !this._secWs2.adoptExisting())
+                        this._secWs2.launch();
+                    else
+                        this._secWs2.place();
+                }
             } else {
                 if (idx === 0 && this._centerWs1 && !this._centerWs1.window && !this._centerWs1.adoptExisting())
                     this._centerWs1.launch();
@@ -1422,6 +1536,21 @@ export default class JonathanDesktopExtension extends Extension {
             }
         }
 
+        if (this._activeDesktop === 'sec') {
+            if (idx === 0 && this._secWs1) {
+                if (!this._secWs1.window && !this._secWs1.adoptExisting())
+                    this._secWs1.launch();
+                else
+                    this._secWs1.place();
+            } else if (idx === 1 && this._secWs2) {
+                if (!this._secWs2.window && !this._secWs2.adoptExisting())
+                    this._secWs2.launch();
+                else
+                    this._secWs2.place();
+            }
+            return;
+        }
+
         // BASE layout workspace routing: WS1/WS2 unchanged; WS3 optional Chrome; WS4 optional classic Ubuntu.
         const mode = resolveWorkspaceMode(this._activeDesktop, idx, this._policy);
         if (idx === 0 && this._centerWs1) {
@@ -1465,7 +1594,11 @@ export default class JonathanDesktopExtension extends Extension {
                         id: s.stem,
                         match: `${s.stem},chrome-127.0.0.1_17420`,
                     }));
-                    specs.push(...baseSpecs, ...pulseSpecs);
+                    const secSpecs = [
+                        {id: RADAR_SLOT_APP_ID, match: RADAR_SLOT_APP_ID},
+                        {id: SECVAULT_SLOT_APP_ID, match: SECVAULT_SLOT_APP_ID},
+                    ];
+                    specs.push(...baseSpecs, ...pulseSpecs, ...secSpecs);
                 }
                 // Drop BASE WS3 dedicated browser (e.g. Microsoft Edge) from Ubuntu Dock / Dash
                 if (this._policy?.chromeWorkspaceEnabled && this._policy?.chromeDesktopId)
@@ -1558,6 +1691,9 @@ export default class JonathanDesktopExtension extends Extension {
         const idx = global.workspace_manager.get_active_workspace_index();
         if (this._activeDesktop === 'pulse') {
             this._webappFrame.visible = Boolean(this._pulsePins[idx]);
+        } else if (this._activeDesktop === 'sec') {
+            this._webappFrame.visible = (idx === 0 && Boolean(this._secWs1)) ||
+                (idx === 1 && Boolean(this._secWs2));
         } else {
             this._webappFrame.visible = (idx === 0 && Boolean(this._centerWs1)) ||
                 (idx === 1 && Boolean(this._centerWs2));
@@ -1631,6 +1767,9 @@ export default class JonathanDesktopExtension extends Extension {
 
         if (this._activeDesktop === 'pulse') {
             for (const pin of this._pulsePins) pin?.place();
+        } else if (this._activeDesktop === 'sec') {
+            this._secWs1?.place();
+            this._secWs2?.place();
         } else {
             this._centerWs1?.place();
             this._centerWs2?.place();

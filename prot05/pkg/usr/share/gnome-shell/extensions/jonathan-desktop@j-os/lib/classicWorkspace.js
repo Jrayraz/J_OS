@@ -24,12 +24,14 @@ const DING_UUID = 'ding@rastersoft.com';
 export class ClassicWorkspaceController {
     /**
      * @param {object} opts
-     * @param {() => number} opts.getWorkspaceIndex  0-based index (default 3 = WS4)
-     * @param {() => boolean} opts.isBaseActive      true only when J_OS desktop is BASE
+     * @param {() => number} opts.getWorkspaceIndex       0-based index (default 3 = WS4)
+     * @param {() => boolean} opts.isBaseActive           true when J_OS desktop is BASE
+     * @param {(wsIdx: number) => boolean} [opts.shouldShowClassic] optional multi-desktop classic check
      */
-    constructor({getWorkspaceIndex, isBaseActive}) {
+    constructor({getWorkspaceIndex, isBaseActive, shouldShowClassic = null}) {
         this._getWorkspaceIndex = getWorkspaceIndex;
         this._isBaseActive = isBaseActive;
+        this._shouldShowClassic = shouldShowClassic;
         this._destroyed = false;
         this._managedDing = false;
 
@@ -65,6 +67,9 @@ export class ClassicWorkspaceController {
     }
 
     _targetWsIndex() {
+        const activeIdx = global.workspace_manager.get_active_workspace_index();
+        if (this._shouldShowClassic && this._shouldShowClassic(activeIdx))
+            return activeIdx;
         const raw = Number(this._getWorkspaceIndex?.() ?? 3);
         return Number.isInteger(raw) && raw >= 2 && raw <= 3 ? raw : 3;
     }
@@ -72,8 +77,11 @@ export class ClassicWorkspaceController {
     _shouldShow() {
         if (this._destroyed) return false;
         if (Main.sessionMode.isLocked) return false;
+        const activeIdx = global.workspace_manager.get_active_workspace_index();
+        if (this._shouldShowClassic)
+            return Boolean(this._shouldShowClassic(activeIdx));
         if (!this._isBaseActive()) return false;
-        return global.workspace_manager.get_active_workspace_index() === this._targetWsIndex();
+        return activeIdx === this._targetWsIndex();
     }
 
     _isDesktopGridWindow(win) {

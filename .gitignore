@@ -21,3 +21,6 @@ archive/prot04-beta/backups/
 # Python bytecode
 **/__pycache__/
 *.pyc
+
+# Local legacy project drafts (contains personal keys, secrets, and logs)
+old-programs/

@@ -30,17 +30,22 @@ Custom **Ubuntu 26.04.1 LTS (GNOME Shell 50 / Mutter 18)** desktop environment f
     - **Workspace 3**: Local news
     - **Workspace 4**: 5-tab custom topic news reader (1 tab per topic, keyboard shortcuts `1`–`5`)
 
-### Prot03 / Prot04 / Prot05 Additions (`prot05/jos_prot05.deb` / `j-os-desktop 2.2.12-prot05`)
+### Prot03 / Prot04 / Prot05 Additions (`prot05/jos_prot05.deb` / `j-os-desktop 2.2.14-prot05`)
 - **BASE Workspaces 3 & 4**:
   - **Workspace 3 (Locked System Workspace)**: Persistent, flush-maximized Microsoft Edge (Suno + Copilot sidebar with safe virtual-keyboard injection) integrated as a native J_OS system surface — dropped from Ubuntu Dash/Dock and Overview/Alt+Tab window grid, protected from accidental close/minimize/unmaximize by a `WS3 · SYSTEM` lock cap (click for Copilot toggle, Startup Page, Re-lock Surface, or WS3 Settings), with self-healing relaunch if closed.
   - **Workspace 4**: Classic Ubuntu/GNOME desktop (DING) enhanced with **Desktop Application Groups** (strictly isolated to BASE WS4 — pointer-capture left-click open & drag-to-reposition, Desktop-to-Group drag-and-drop, non-destructive `~/Desktop/.hidden` duplicate hiding).
+- **Desktop 3 — `J_OS-Sec` (`|1| |2| |J_OS-Sec| |4|`)**:
+  - **Workspace 1 (Pinned Center Slot)**: **Jonathan-DAR** (`j-os-radar`) — zero-bloat native acoustic sonar & RF proximity tracker built on pure NumPy DSP + PipeWire + Cairo inside the exact same widget geometry and symmetry as BASE WS1/WS2. Always starts in STANDBY (never auto-activates), requires confirmation before toggling ON or OFF, asks once per active run whether to keep persistent or kill when switching desktops, and intercepts MPRIS2 media playback with a **Kill Radar & Start Media / Keep Radar** guard when running persistently.
+  - **Workspace 2 (Pinned Center Slot)**: **J_OS Security Vault** (`j-os-security-vault --pinned`) — DirKrypt (`gocryptfs` FUSE AES-256-GCM vault folders), KryptLock (chunked `.krypt` AES-256-GCM + legacy `.krypt`/`.key` compat), and RAM-only PassSave vault + GPG keys.
+  - **Workspaces 3 & 4**: Clean classic Ubuntu desktop stubs ready for future security tools (with BASE WS4 App Groups strictly isolated to BASE WS4).
 - **Bottom-Right Clock, Alarm & Calendar Widget**:
   - Live digital clock + date + 6 navigation chips (**Alarm**, **Timer**, **Countdown**, **Calendar**, **Clock**, **World**).
   - Custom repeating/one-time Alarms + Countdown completion chimes with automatic **PipeWire background audio muting** and **Disarm / Shut the fux up** ringing popup (`j-os-alarm-alert`).
   - **Google Calendar Sync** via Google's **Secret iCal URL** (stored in GNOME Keyring) plus optional two-way OAuth 2.0 PKCE.
-- **Bottom-Center 2×3 J_OS Control Center** (preserving exact outer desktop grid geometry):
+- **Bottom-Center 3×3 J_OS Control Center**:
   - Row 1: **Memory Manager** (`j-os-memory-manager`), **Network Manager** (`j-os-network-manager` + `j-os-net-ctl` + `j-os-pyserver`), **System Debugger** (`j-os-debugger`).
   - Row 2: **Systemd Manager** (`j-os-systemd-manager` + `j-os-systemd-ctl`), **Cron Manager** (`j-os-cron-manager` + `j-os-cron-ctl`), **System Update** (`j-os-system-update` + `j-os-update-ctl`).
+  - Row 3: **CPU & Power Tuner** (`j-os-cpu-tuner` + `j-os-cpu-ctl`), **Security Vault** (`j-os-security-vault`), **Hardware Inspector** (`j-os-hw-inspector` + `j-os-hw-ctl`).
 - **PULSE News Enhancements**: Direct hometown/local publisher feeds, right-click article context menu (**Open**, **Open With**, **Copy Link**, **Save .PDF of Article…** via background headless Chromium/CDP).
 - **Media-Guarded Live RAM Reclaim & Overview Isolation**: Reclaims cold cgroup v2 RAM from inactive webapps/browsers without freezing processes, automatically skipping any window playing audio/video, and isolates Activities Overview & Alt+Tab to the active J_OS desktop.
 
@@ -50,7 +55,7 @@ Custom **Ubuntu 26.04.1 LTS (GNOME Shell 50 / Mutter 18)** desktop environment f
 
 | Path | Description |
 |---|---|
-| `prot05/` | **Active canonical build** — Prot05 package tree (`pkg/`), `build-prot05.sh`, `jos_prot05.deb` (`2.2.12-prot05`), and `bug_prot05.txt`. |
+| `prot05/` | **Active canonical build** — Prot05 package tree (`pkg/`), `build-prot05.sh`, `jos_prot05.deb` (`2.2.14-prot05`), and `bug_prot05.txt`. |
 | `scripts/` | Active build, ISO, and QA tooling: `bake-jos-iso.py` (fast-layer ISO re-baker targeting `prot05/jos_prot05.deb`), `smoke-test-jos.sh` (post-install live session verification), and `journal-setup.sh`. |
 | `archive/` | Deprecated prototypes and historical releases (preserved, never deleted): `j-os-desktop-2.0.6-base/`, `j-os-desktop-2.0.7-pulse/`, `J_OS-prot02/`, `prot03/`, `prot04-beta/`, `JOS_DEBS/`, `debs/`, `docs/`, and `assets/`. |
 | `vm/` | QEMU/KVM UEFI OVMF VM launcher (`launch-ubuntu-vm.sh`) and config. |

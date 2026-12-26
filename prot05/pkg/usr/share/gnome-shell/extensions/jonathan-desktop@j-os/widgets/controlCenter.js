@@ -1,11 +1,12 @@
 // Bottom-center J_OS Control Center desktop widget (prot05).
 //
-// Preserves the EXACT outer rectangle allocated by lib/layout.js (`layout.slots.controlCenter`)
-// — same position, same width, same 64..86px height, same column alignment — while
-// subdividing its internal area into two evenly distributed rows of three buttons:
+// Sits in `layout.slots.controlCenter` (preserving the exact bottom anchor,
+// horizontal column alignment, and bottom band bounds — never touching cards
+// above or the clock/switcher on either side) with three rows of three tools:
 //
-//   Row 1 (Existing): Memory Manager  | Network Manager | System Debugger
-//   Row 2 (New)     : Systemd Manager | Cron Manager    | System Update
+//   Row 1: Memory Manager  | Network Manager | System Debugger
+//   Row 2: Systemd Manager | Cron Manager    | System Update
+//   Row 3: CPU & Power     | Security Vault  | Hardware Inspector
 //
 // Mounted on J_OS's desktop background surface (`_surface`) so it falls cleanly
 // behind application windows. Each button supports left-click launch and a
@@ -86,6 +87,39 @@ const TOOL_ROWS = [
             ],
         },
     ],
+    // Row 3 — Hardware, Security & Extensible Slot (prot05)
+    [
+        {
+            id: 'cpu',
+            label: 'CPU & Power',
+            icon: 'speedometer-symbolic',
+            menuActions: [
+                {label: 'Open Per-Core Frequencies', arg: 'cores'},
+                {label: 'Open Governors & Power Profiles', arg: 'profiles'},
+            ],
+        },
+        {
+            id: 'vault',
+            label: 'Security Vault',
+            icon: 'security-high-symbolic',
+            menuActions: [
+                {label: 'Open Vault Folders (DirKrypt)', arg: 'vault'},
+                {label: 'Open File Locker (KryptLock .krypt)', arg: 'kryptlock'},
+                {label: 'Open PassSave Vault', arg: 'passsave'},
+            ],
+        },
+        {
+            id: 'hardware',
+            label: 'Hardware Inspector',
+            icon: 'computer-symbolic',
+            menuActions: [
+                {label: 'Open System Health Report', arg: 'system'},
+                {label: 'Open Hardware Tree & SMART', arg: 'hardware'},
+                {label: 'Open Core Firmware / BIOS / EFI', arg: 'firmware'},
+                {label: 'Open Network HW Capabilities', arg: 'network'},
+            ],
+        },
+    ],
 ];
 
 export class ControlCenterWidget {
@@ -114,12 +148,12 @@ export class ControlCenterWidget {
             this._destroyMenu();
         });
 
-        // Two evenly split rows inside the fixed outer rectangle
+        // Three evenly split rows inside the bottom-center Control Center band
         this._gridBox = new St.Widget({
             layout_manager: new Clutter.BoxLayout({
                 orientation: Clutter.Orientation.VERTICAL,
                 homogeneous: true,
-                spacing: 4,
+                spacing: 3,
             }),
             style_class: 'jos-cc-grid',
             x_expand: true,
@@ -161,7 +195,9 @@ export class ControlCenterWidget {
 
                 const btn = new St.Button({
                     child: inner,
-                    style_class: 'jos-button jos-cc-btn',
+                    style_class: tool.isTemplate
+                        ? 'jos-button jos-cc-btn jos-cc-btn-template'
+                        : 'jos-button jos-cc-btn',
                     reactive: true,
                     can_focus: true,
                     track_hover: true,
